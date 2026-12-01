@@ -68,4 +68,15 @@ int main() {
         CHECK(fs::exists(dir / "foreign.txt"));
         CHECK(store.save_original(jpeg).path.filename() == "MYLO_999999.JPG");
     });
+    test("case_equivalent_foreign_names_reserve_slots", [] {
+        Directory d; const auto dir = d.root / "DCIM/100MYLO"; fs::create_directories(dir);
+        std::ofstream(dir / "mylo_000001.jpg") << "keep";
+        auto result = PhotoStore(d.root).save_original(jpeg);
+        CHECK(result); CHECK(result.path.filename() == "MYLO_000002.JPG");
+        std::ofstream(dir / "Mylo_000003.Jpg.TmP") << "partial";
+        result = PhotoStore(d.root).save_original(jpeg);
+        CHECK(result); CHECK(result.path.filename() == "MYLO_000004.JPG");
+        CHECK(fs::file_size(dir / "mylo_000001.jpg") == 4);
+        CHECK(fs::file_size(dir / "Mylo_000003.Jpg.TmP") == 7);
+    });
 }

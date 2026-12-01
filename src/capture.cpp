@@ -1,4 +1,5 @@
 #include "mylo/capture.hpp"
+#include <algorithm>
 
 namespace mylo {
 void CaptureController::emit(CommandKind kind) { commands_.push_back({kind, operation_}); }
@@ -38,8 +39,13 @@ void CaptureController::tick(std::uint32_t elapsed_ms) {
     }
 }
 void CaptureController::cancel() {
-    commands_.clear();
-    if (state_ != CaptureState::Preview) emit(CommandKind::Cancel);
+    // Cancellation is also resource cleanup: never drop an undelivered Cancel,
+    // including cleanup for an older operation when the user cancels again.
+    commands_.erase(std::remove_if(commands_.begin(), commands_.end(),
+        [](const Command& command) { return command.kind != CommandKind::Cancel; }), commands_.end());
+    const bool cleanup_queued = std::any_of(commands_.begin(), commands_.end(),
+        [this](const Command& command) { return command.operation == operation_; });
+    if (state_ != CaptureState::Preview && !cleanup_queued) emit(CommandKind::Cancel);
     ++operation_;
     state_ = CaptureState::Preview;
     error_ = CaptureError::None;

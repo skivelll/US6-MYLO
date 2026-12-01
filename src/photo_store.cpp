@@ -8,9 +8,10 @@
 namespace mylo {
 namespace fs = std::filesystem;
 namespace {
-std::uint32_t number(const std::string& name, bool temporary) {
+std::uint32_t number(std::string name, bool temporary, bool fold_case = false) {
+    if (fold_case) for (auto& ch : name) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
     if (name.size() != (temporary ? 19u : 15u) || name.compare(0, 5, "MYLO_") != 0 ||
-        name.substr(11) != (temporary ? ".JPG.tmp" : ".JPG")) return 0;
+        name.substr(11) != (temporary ? (fold_case ? ".JPG.TMP" : ".JPG.tmp") : ".JPG")) return 0;
     std::uint32_t value = 0;
     for (std::size_t i = 5; i < 11; ++i) {
         if (name[i] < '0' || name[i] > '9') return 0;
@@ -48,7 +49,7 @@ SaveResult PhotoStore::save_original(const std::vector<std::uint8_t>& jpeg) {
     for (; entries != end; entries.increment(ec)) {
         if (ec) return {StoreError::Unavailable, {}};
         const auto name = entries->path().filename().string();
-        highest = std::max({highest, number(name, false), number(name, true)});
+        highest = std::max({highest, number(name, false, true), number(name, true, true)});
     }
     if (ec) return {StoreError::Unavailable, {}};
     if (highest >= 999999) return {StoreError::Exhausted, {}};

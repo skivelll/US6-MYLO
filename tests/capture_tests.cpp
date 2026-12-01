@@ -90,4 +90,17 @@ int main() {
         c.focus_result(id, true); c.commands(); c.focus_result(id, true);
         CHECK(c.commands().empty());
     });
+    test("repeated_cancel_preserves_adapter_cleanup_before_retry", [] {
+        CaptureController c;
+        c.press(); const auto old = c.operation(); c.commands();
+        c.focus_result(old, true); c.commands(); c.capture_result(old, true); c.commands();
+        c.cancel(); c.cancel();
+        c.release(); c.press();
+        const auto commands = c.commands();
+        CHECK(commands.size() == 2);
+        CHECK(commands[0].kind == CommandKind::Cancel);
+        CHECK(commands[0].operation == old);
+        CHECK(commands[1].kind == CommandKind::Focus);
+        CHECK(commands[1].operation == c.operation());
+    });
 }

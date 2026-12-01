@@ -1,0 +1,30 @@
+name: Host C++ checks
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  host:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install local Windows compiler
+        if: runner.os == 'Windows'
+        run: python tools/bootstrap.py
+      - name: Build tests and demonstration
+        run: python tools/run.py all
+      - name: Produce synthetic filter charts
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            build/mylo_demo.exe --charts build/charts
+          else
+            build/mylo_demo --charts build/charts
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: filter-charts-${{ runner.os }}
+          path: build/charts/*.ppm
