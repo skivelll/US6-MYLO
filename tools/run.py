@@ -1,0 +1,53 @@
+"""Build and run real C++17 tests. Python 3.10+, no Python packages required."""
+import argparse
+import os
+import pathlib
+import shlex
+import shutil
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SUITES = ("capture", "storage", "filters")
+
+def compiler():
+    if os.environ.get("CXX"):
+        return [os.environ["CXX"]]  # executable path; extra flags go in CXXFLAGS
+    zig = ROOT / ".tools/zig-x86_64-windows-0.14.1/zig.exe"
+    if sys.platform == "win32" and zig.exists():
+        return [str(zig), "c++"]
+    for name in ("g++", "clang++"):
+        if shutil.which(name):
+            return [name]
+    raise SystemExit("No compiler. Windows: python tools/bootstrap.py; Linux: install g++.")
+
+def build(name, sources):
+    output = ROOT / "build" / (name + (".exe" if sys.platform == "win32" else ""))
+    output.parent.mkdir(exist_ok=True)
+    cmd = compiler() + ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic", "-g",
+                        "-I", str(ROOT / "include"), "-I", str(ROOT / "tests")]
+    cmd += shlex.split(os.environ.get("CXXFLAGS", ""))
+    cmd += [str(ROOT / path) for path in sources] + ["-o", str(output)]
+    print("Building " + name, flush=True)
+    environment = os.environ.copy()
+    environment.setdefault("ZIG_GLOBAL_CACHE_DIR", str(ROOT / ".tools/zig-cache"))
+    environment.setdefault("ZIG_LOCAL_CACHE_DIR", str(ROOT / ".tools/zig-local-cache"))
+    subprocess.run(cmd, cwd=ROOT, env=environment, check=True)
+    return output
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=("test", "demo", "all"), default="all", nargs="?")
+    parser.add_argument("suite", choices=SUITES, nargs="?")
+    args = parser.parse_args()
+    if args.action in ("test", "all"):
+        for suite in ((args.suite,) if args.suite else SUITES):
+            source = {"capture": "capture", "storage": "photo_store", "filters": "filters"}[suite]
+            executable = build(suite + "_tests", [f"src/{source}.cpp", f"tests/{suite}_tests.cpp"])
+            subprocess.run([str(executable)], cwd=ROOT, check=True)
+    if args.action in ("demo", "all"):
+        build("mylo_demo", ["src/capture.cpp", "src/photo_store.cpp", "src/filters.cpp",
+                            "examples/host_demo.cpp"])
+
+if __name__ == "__main__":
+    main()

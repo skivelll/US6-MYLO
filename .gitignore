@@ -1,0 +1,6 @@
+.tools/
+build/
+.superpowers/
+__pycache__/
+*.pyc
+.pio/
