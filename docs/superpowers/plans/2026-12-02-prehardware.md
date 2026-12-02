@@ -87,10 +87,12 @@ Files: README.md, docs/STATUS.md, .github/workflows/*, release manifests.
 - [x] Inspect actual UI screenshots and fix layout errors; record limitations accurately.
 - [x] Run main and diagnostic ESP32 builds and ensure CI uses same commands.
 - [x] Fresh independent reviews of firmware, UI and gallery/ownership; material fixes require regression coverage where possible.
-- [ ] Push reviewed work, observe remote CI completion, deliver native simulator and firmware artifacts with first-boot instructions.
+- [x] Push reviewed work, observe remote CI completion, deliver native simulator and firmware artifacts with first-boot instructions.
 
 ## Execution ledger
 
 2026-12-02: created feat/prehardware from verified host-foundation. Agents own separate files; root integrates shared build/host backend/docs. No additional design approval is needed: user explicitly authorized full plan execution and agent design.
 
 2026-12-02 integration: 55 host tests passed; full native LVGL pointer/snapshot checks passed; main+diagnostics compiled. Core/HTTP/board/final independent reviews completed and material findings fixed. Remaining delivery gate: observe remote CI and package committed source.
+
+Delivery complete: branch feat/prehardware pushed; CI 46897835915 passed all three jobs (Linux host, Windows host/UI, Linux firmware). Both release manifests and extracted simulator smoke test verified. Hardware-only checklist remains unexecuted by design.
