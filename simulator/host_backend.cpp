@@ -1,0 +1,200 @@
+#include "host_backend.hpp"
+#include "http_server.hpp"
+#include "mylo/capture.hpp"
+#include "mylo/gallery.hpp"
+#include "mylo/photo_store.hpp"
+#include "mylo/transfer.hpp"
+#include <algorithm>
+#include <chrono>
+#include <ctime>
+#include <fstream>
+#include <iterator>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+
+namespace mylo {
+namespace fs=std::filesystem;
+namespace {
+std::string read_text(const fs::path& path) {
+    std::ifstream stream(path,std::ios::binary|std::ios::ate);
+    if(!stream || stream.tellg()>4096) return {};
+    stream.seekg(0); return {std::istreambuf_iterator<char>(stream),{}};
+}
+std::vector<std::uint8_t> source_bytes(const std::string& path) {
+    if(!path.empty()) {
+        std::ifstream stream(path,std::ios::binary|std::ios::ate);
+        const auto size=stream.tellg();
+        if(!stream || size<4 || size>16*1024*1024) throw std::runtime_error("Cannot read source JPEG (maximum 16 MB)");
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+        stream.seekg(0); stream.read(reinterpret_cast<char*>(bytes.data()),size);
+        if(!stream || !decode_jpeg(bytes)) throw std::runtime_error("Invalid source JPEG");
+        return bytes;
+    }
+    Image sample; sample.width=640; sample.height=480; sample.pixels.resize(640*480);
+    for(int y=0;y<480;++y) for(int x=0;x<640;++x) {
+        int r=100+x/6,g=80+y/4,b=180-y/5;
+        if(y>300) {r=50+x/10;g=100+x/8;b=70;}
+        if((x-450)*(x-450)+(y-110)*(y-110)<2500) {r=248;g=220;b=150;}
+        sample.pixels[y*640+x]=static_cast<std::uint16_t>((r*31/255)<<11|(g*63/255)<<5|(b*31/255));
+    }
+    auto jpeg=encode_jpeg(sample);
+    if(!jpeg) throw std::runtime_error("Cannot generate simulator source");
+    return std::move(jpeg.bytes);
+}
+class HostBackend final:public UiBackend {
+public:
+    HostBackend(const std::string& root,const std::string& source):root_(root),store_(root_),gallery_(root_),source_(source_bytes(source)) {
+        if(root.empty()) throw std::runtime_error("Choose a private simulator card directory");
+        fs::create_directories(root_);
+        auto encoded=read_text(root_/"mylo-settings.txt");
+        if(encoded.empty()) encoded=read_text(root_/"mylo-settings.bak");
+        settings_=decode_settings(encoded);
+        if(settings_.date_stamp) {
+            settings_.date_stamp=false; // preference cannot make an unset clock valid
+            status_="Задайте дату для штампа";
+        }
+    }
+    Settings settings() override { return settings_; }
+    bool save_settings(const Settings& value) override {
+        const auto candidate=normalize_settings(value);
+        if(candidate.date_stamp&&!date_time_valid()) {status_="Сначала задайте дату";return false;}
+        const auto path=root_/"mylo-settings.txt",temporary=root_/"mylo-settings.tmp",backup=root_/"mylo-settings.bak";
+        std::ofstream stream(temporary,std::ios::binary|std::ios::trunc);
+        stream<<encode_settings(candidate); stream.flush(); stream.close();
+        if(!stream) {status_="Не удалось записать настройки";return false;}
+        std::error_code ec;
+        if(fs::exists(path,ec)) {
+            fs::remove(backup,ec); ec.clear(); fs::rename(path,backup,ec);
+            if(ec) {status_="Настройки не сохранены";return false;}
+        }
+        fs::rename(temporary,path,ec);
+        if(ec) {
+            std::error_code ignored;
+            if(fs::exists(backup,ignored)) fs::rename(backup,path,ignored);
+            status_="Настройки не сохранены";return false;
+        }
+        settings_=candidate; status_="Настройки сохранены"; return true;
+    }
+    void capture() override {
+        if(!transfer_.camera_access()) {status_="Сначала завершите передачу";return;}
+        controller_.press(); controller_.release();
+        std::uint32_t captured=0;
+        for(;;) {
+            const auto commands=controller_.commands(); if(commands.empty()) break;
+            for(auto command:commands) switch(command.kind) {
+            case CommandKind::Focus: controller_.focus_result(command.operation,true);break;
+            case CommandKind::Capture: controller_.capture_result(command.operation,true);break;
+            case CommandKind::Save: {
+                const auto result=store_.save_original(source_);
+                if(result) { const auto reference=parse_photo_filename(result.path.filename().string()); if(reference) captured=reference->number; }
+                controller_.save_result(command.operation,static_cast<bool>(result)); break;
+            }
+            case CommandKind::SuccessSound: status_="Снимок сохранён (симулятор)";break;
+            case CommandKind::Cancel: break;
+            }
+        }
+        if(controller_.state()==CaptureState::Error) {
+            status_="Ошибка записи, проверьте каталог";controller_.cancel();controller_.commands();return;
+        }
+        if(captured&&(settings_.filter!=FilterId::Clean||settings_.date_stamp||settings_.shakal)) {
+            const auto copy=gallery_.save_derivative(captured,effects(settings_));
+            status_=copy?"Оригинал и копия сохранены":"Оригинал сохранён; копия не создана";
+        }
+    }
+    std::vector<UiPhoto> photos(std::uint32_t before,std::size_t limit) override {
+        if(!transfer_.camera_access()) {status_="Передача активна";return {};}
+        const auto page=gallery_.page(before,std::min(limit,std::size_t{3}));
+        if(page.error!=GalleryError::None) status_="Каталог недоступен";
+        std::vector<UiPhoto> result;
+        for(const auto& photo:page.photos) result.push_back({photo.number,photo.path.stem().string()});
+        return result;
+    }
+    UiFrame preview(std::uint32_t id,const Settings& settings) override {
+        if(!transfer_.camera_access()) return {};
+        ImageResult result;
+        if(id) result=gallery_.preview(id,effects(settings),190);
+        else {
+            const auto source=decode_jpeg(source_);
+            if(!source) return {};
+            result=apply_effects(source.image,effects(settings),190);
+        }
+        if(!result) {status_=settings.date_stamp&&!date_time_valid()?"Сначала задайте дату":"Не удалось открыть фото";return {};}
+        return {std::move(result.image.pixels),result.image.width,result.image.height};
+    }
+    bool save_copy(std::uint32_t id,const Settings& settings) override {
+        if(!transfer_.camera_access()) {status_="Передача активна";return false;}
+        const auto result=gallery_.save_derivative(id,effects(settings));
+        status_=result?"Копия сохранена":"Не удалось сохранить копию";return static_cast<bool>(result);
+    }
+    bool remove_photo(std::uint32_t id) override {
+        if(!transfer_.camera_access()) {status_="Передача активна";return false;}
+        const bool result=gallery_.erase(id,true)==GalleryError::None;
+        status_=result?"Снимок удалён":"Не удалось удалить снимок";return result;
+    }
+    bool start_transfer(bool usb) override {
+        if(usb) {status_="USB доступен на плате; на ПК используйте Wi-Fi";return false;}
+        if(!transfer_.request(TransferMode::Wifi,controller_.state()!=CaptureState::Preview)) {
+            status_="Камера занята";return false;
+        }
+        drive_transfer(); return transfer_.external_access();
+    }
+    void stop_transfer() override {transfer_.stop();drive_transfer();}
+    bool transfer_active() const override {return !transfer_.camera_access();}
+    std::string status() override {return status_;}
+    bool set_datetime(const std::string& text) override {
+        if(text.size()!=16||text[4]!='-'||text[7]!='-'||text[10]!=' '||text[13]!=':') return bad_date();
+        for(std::size_t i=0;i<text.size();++i) if(i!=4&&i!=7&&i!=10&&i!=13&&(text[i]<'0'||text[i]>'9')) return bad_date();
+        const CivilDate date{std::stoi(text.substr(0,4)),std::stoi(text.substr(5,2)),std::stoi(text.substr(8,2))};
+        const int hour=std::stoi(text.substr(11,2)),minute=std::stoi(text.substr(14,2));
+        if(!valid_date(date)||hour>23||minute>59) return bad_date();
+        std::tm tm{};tm.tm_year=date.year-1900;tm.tm_mon=date.month-1;tm.tm_mday=date.day;tm.tm_hour=hour;tm.tm_min=minute;tm.tm_isdst=-1;
+        const auto value=std::mktime(&tm);if(value==std::time_t{-1}) return bad_date();
+        clock_=value;clock_start_=std::chrono::steady_clock::now();status_="Дата установлена";return true;
+    }
+    bool date_time_valid() override {return clock_.has_value();}
+private:
+    fs::path root_;
+    PhotoStore store_; Gallery gallery_; Settings settings_{};
+    std::vector<std::uint8_t> source_;
+    CaptureController controller_; TransferController transfer_; HostGalleryServer server_;
+    std::string status_="Симулятор; Space: снимок";
+    std::optional<std::time_t> clock_;
+    std::chrono::steady_clock::time_point clock_start_{};
+    bool bad_date() {status_="Проверьте дату и время";return false;}
+    Effects effects(const Settings& settings) const {
+        Effects result;result.filter=settings.filter;result.shakal=static_cast<Shakal>(settings.shakal);result.date_stamp=settings.date_stamp;
+        if(clock_) {
+            const auto elapsed=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now()-clock_start_).count();
+            const std::time_t value=*clock_+elapsed; std::tm tm{};
+#ifdef _WIN32
+            localtime_s(&tm,&value);
+#else
+            localtime_r(&value,&tm);
+#endif
+            result.date=CivilDate{tm.tm_year+1900,tm.tm_mon+1,tm.tm_mday};
+        }
+        return result;
+    }
+    void drive_transfer() {
+        for(;;) {
+            const auto commands=transfer_.commands();if(commands.empty()) break;
+            for(const auto command:commands) switch(command.kind) {
+            case TransferCommandKind::CloseCamera: transfer_.camera_closed(command.operation,true);break;
+            case TransferCommandKind::OpenExternal: {
+                const bool open=server_.start(root_);
+                status_=open?server_.url():"Не удалось открыть веб-галерею";
+                if(open) std::cout<<"MYLO gallery: "<<status_<<std::endl;
+                transfer_.external_opened(command.operation,open);break;
+            }
+            case TransferCommandKind::CloseExternal: server_.stop();transfer_.external_closed(command.operation,true);break;
+            case TransferCommandKind::OpenCamera: transfer_.camera_opened(command.operation,true);status_="Передача завершена";break;
+            }
+        }
+    }
+};
+}
+std::unique_ptr<UiBackend> create_backend(const std::string& root,const std::string& source_jpeg) {
+    return std::make_unique<HostBackend>(root,source_jpeg);
+}
+}

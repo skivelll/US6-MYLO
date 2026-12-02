@@ -1,0 +1,1 @@
+Copyright 2011-2020 The 3270font Project Authors (https://github.com/rbanffy/3270font)

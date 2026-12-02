@@ -1,0 +1,141 @@
+#include "mylo/images.hpp"
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <limits>
+#include <memory>
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STBI_WRITE_NO_STDIO
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wmissing-field-initializers"
+#pragma clang diagnostic ignored "-Wunused-function"
+#endif
+#ifdef __GNUC__
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+#include "../third_party/stb/stb_image_write.h"
+#ifndef MYLO_NO_JPEG_DECODE
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_MAX_DIMENSIONS 8192
+#include "../third_party/stb/stb_image.h"
+#endif
+#ifdef __GNUC__
+#pragma GCC diagnostic pop
+#endif
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+
+namespace mylo {
+namespace {
+bool valid_image(const Image& image) {
+    return image.width > 0 && image.height > 0 && image.width <= 8192 && image.height <= 8192 &&
+        static_cast<std::size_t>(image.width) * image.height <= 16000000 &&
+        image.pixels.size() == static_cast<std::size_t>(image.width) * image.height;
+}
+#ifndef MYLO_NO_JPEG_DECODE
+int effect_quality(Shakal level) {
+    switch (level) { case Shakal::Light: return 60; case Shakal::Strong: return 30;
+        case Shakal::Legendary: return 10; default: return 90; }
+}
+#endif
+void stamp(Image& image, CivilDate date) {
+    // Original 3x5 numeric glyphs, no external font or clock fallback.
+    constexpr std::array<std::array<unsigned,5>,11> glyphs{{
+        {{7,5,5,5,7}},{{2,6,2,2,7}},{{7,1,7,4,7}},{{7,1,7,1,7}},{{5,5,7,1,1}},
+        {{7,4,7,1,7}},{{7,4,7,5,7}},{{7,1,1,1,1}},{{7,5,7,5,7}},{{7,5,7,1,7}},{{0,0,7,0,0}}
+    }};
+    char text[11]{};
+    std::snprintf(text, sizeof(text), "%04d-%02d-%02d", date.year, date.month, date.day);
+    const int scale = image.width >= 320 ? 2 : 1;
+    const int left = std::max(0, image.width - 41 * scale), top = std::max(0, image.height - 7 * scale);
+    for (int index=0; index<10; ++index) {
+        const auto& glyph = glyphs[text[index]=='-' ? 10 : text[index]-'0'];
+        for (int row=0; row<5; ++row) for (int col=0; col<3; ++col)
+            for (int yy=0; yy<scale; ++yy) for (int xx=0; xx<scale; ++xx) {
+                const int x=left+(index*4+col)*scale+xx, y=top+row*scale+yy;
+                if (x<image.width && y<image.height)
+                    image.pixels[y*image.width+x] = (glyph[row] & (4u>>col)) ? 0xfd20 : 0;
+            }
+    }
+}
+}
+bool valid_date(CivilDate date) {
+    if(date.year<2000 || date.year>2099 || date.month<1 || date.month>12 || date.day<1) return false;
+    constexpr int days[]{31,28,31,30,31,30,31,31,30,31,30,31};
+    const int maximum=days[date.month-1]+(date.month==2 && date.year%4==0 ? 1 : 0);
+    return date.day<=maximum;
+}
+#ifndef MYLO_NO_JPEG_DECODE
+ImageResult decode_jpeg(const std::vector<std::uint8_t>& bytes, std::size_t max_pixels) {
+    if(bytes.size()<4 || bytes.size()>16*1024*1024 || bytes[0]!=0xff || bytes[1]!=0xd8 ||
+       bytes[bytes.size()-2]!=0xff || bytes.back()!=0xd9) return {{},ImageError::InvalidJpeg};
+    int width=0,height=0,channels=0;
+    if(!stbi_info_from_memory(bytes.data(),static_cast<int>(bytes.size()),&width,&height,&channels))
+        return {{},ImageError::InvalidJpeg};
+    if(width<1 || height<1 || width>8192 || height>8192 ||
+       static_cast<std::size_t>(width)*height>std::min(max_pixels,std::size_t{16000000}))
+        return {{},ImageError::TooLarge};
+    std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> data(
+        stbi_load_from_memory(bytes.data(),static_cast<int>(bytes.size()),&width,&height,&channels,3),stbi_image_free);
+    if(!data) return {{},ImageError::InvalidJpeg};
+    Image image{width,height,std::vector<std::uint16_t>(static_cast<std::size_t>(width)*height)};
+    for(std::size_t i=0;i<image.pixels.size();++i)
+        image.pixels[i]=static_cast<std::uint16_t>((data.get()[i*3]>>3)<<11 | (data.get()[i*3+1]>>2)<<5 | data.get()[i*3+2]>>3);
+    return {std::move(image),ImageError::None};
+}
+#endif
+JpegResult encode_jpeg(const Image& image, int quality) {
+    if(!valid_image(image) || quality<1 || quality>100) return {{},0,0,ImageError::InvalidImage};
+    std::vector<std::uint8_t> rgb(image.pixels.size()*3);
+    for(std::size_t i=0;i<image.pixels.size();++i) {
+        auto pixel=image.pixels[i];
+        rgb[i*3]=static_cast<std::uint8_t>((pixel>>11)*255/31);
+        rgb[i*3+1]=static_cast<std::uint8_t>(((pixel>>5)&63)*255/63);
+        rgb[i*3+2]=static_cast<std::uint8_t>((pixel&31)*255/31);
+    }
+    JpegResult result; result.width=image.width; result.height=image.height;
+    const auto callback=[](void* context,void* data,int size) {
+        auto& bytes=*static_cast<std::vector<std::uint8_t>*>(context);
+        auto* begin=static_cast<std::uint8_t*>(data); bytes.insert(bytes.end(),begin,begin+size);
+    };
+    if(!stbi_write_jpg_to_func(callback,&result.bytes,image.width,image.height,3,rgb.data(),quality))
+        return {{},0,0,ImageError::EncodeFailed};
+    return result;
+}
+ImageResult apply_effects(const Image& source,const Effects& effects,int max_edge) {
+    if(!valid_image(source) || max_edge<1 || max_edge>8192 ||
+       !filter_name(effects.filter) || static_cast<int>(effects.shakal)<0 || static_cast<int>(effects.shakal)>3)
+        return {{},ImageError::InvalidImage};
+    if(effects.date_stamp && (!effects.date || !valid_date(*effects.date))) return {{},ImageError::InvalidDate};
+    switch(effects.shakal) { case Shakal::Light: max_edge=std::min(max_edge,480); break;
+        case Shakal::Strong: max_edge=std::min(max_edge,240); break;
+        case Shakal::Legendary: max_edge=std::min(max_edge,120); break; default: break; }
+    const int largest=std::max(source.width,source.height);
+    const int width=largest>max_edge ? std::max(1,source.width*max_edge/largest) : source.width;
+    const int height=largest>max_edge ? std::max(1,source.height*max_edge/largest) : source.height;
+    const int stamp_scale=width>=320 ? 2 : 1;
+    if(effects.date_stamp && (width<41*stamp_scale || height<7*stamp_scale))
+        return {{},ImageError::InvalidImage};
+    Image output{width,height,std::vector<std::uint16_t>(static_cast<std::size_t>(width)*height)};
+    for(int y=0;y<height;++y) for(int x=0;x<width;++x)
+        output.pixels[y*width+x]=source.pixels[(y*source.height/height)*source.width+(x*source.width/width)];
+    filter_rgb565(effects.filter,output.pixels.data(),output.pixels.data(),output.pixels.size());
+    if(effects.date_stamp) stamp(output,*effects.date);
+    return {std::move(output),ImageError::None};
+}
+#ifndef MYLO_NO_JPEG_DECODE
+JpegResult process_jpeg(const std::vector<std::uint8_t>& bytes,const Effects& effects,int max_edge) {
+    auto decoded=decode_jpeg(bytes);
+    if(!decoded) return {{},0,0,decoded.error};
+    auto processed=apply_effects(decoded.image,effects,max_edge);
+    if(!processed) return {{},0,0,processed.error};
+    return encode_jpeg(processed.image,effect_quality(effects.shakal));
+}
+#endif
+}

@@ -1,4 +1,4 @@
-name: Host C++ checks
+name: MYLO pre-hardware checks
 on: [push, pull_request, workflow_dispatch]
 jobs:
   host:
@@ -14,17 +14,42 @@ jobs:
       - name: Install local Windows compiler
         if: runner.os == 'Windows'
         run: python tools/bootstrap.py
-      - name: Build tests and demonstration
+      - name: Build all host tests and demonstration
         run: python tools/run.py all
-      - name: Produce synthetic filter charts
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            build/mylo_demo.exe --charts build/charts
-          else
-            build/mylo_demo --charts build/charts
-          fi
+      - name: Fetch pinned native UI dependencies
+        if: runner.os == 'Windows'
+        run: python tools/bootstrap_ui.py
+      - name: Build shared LVGL simulator and test pointer input
+        if: runner.os == 'Windows'
+        run: python tools/build_ui.py
+      - name: Exercise real backend with generated JPEG scene
+        if: runner.os == 'Windows'
+        run: python -c "import subprocess; subprocess.run(['build/mylo_simulator.exe','--snapshot','build/ci-card',''],check=True)"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: mylo-windows-simulator
+          path: |
+            build/mylo_simulator.exe
+            build/SDL2.dll
+            build/*LICENSE.txt
+            build/*COPYRIGHT.txt
+            build/ui_*.bmp
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build V1.2 firmware and diagnostics without flashing
+        run: python tools/bootstrap_firmware.py -e mylo -e diagnostics
       - uses: actions/upload-artifact@v4
         with:
-          name: filter-charts-${{ runner.os }}
-          path: build/charts/*.ppm
+          name: mylo-esp32s3-prehardware
+          include-hidden-files: true
+          path: |
+            .pio/build/mylo/*.bin
+            .pio/build/diagnostics/*.bin
+            docs/FIRST_BOOT.md
+            docs/HARDWARE.md

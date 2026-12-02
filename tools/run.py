@@ -8,7 +8,21 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SUITES = ("capture", "storage", "filters")
+SOURCES = {
+    "capture": ["src/capture.cpp"],
+    "storage": ["src/photo_store.cpp"],
+    "filters": ["src/filters.cpp"],
+    "settings": ["src/settings.cpp"],
+    "transfer": ["src/transfer.cpp"],
+    "focus_gate": [],
+    "images": ["src/images.cpp", "src/filters.cpp"],
+    "gallery": ["src/gallery.cpp", "src/images.cpp", "src/filters.cpp", "src/photo_store.cpp"],
+    "http": ["simulator/http_server.cpp", "src/gallery.cpp", "src/images.cpp", "src/filters.cpp", "src/transfer.cpp"],
+    "host_backend": ["simulator/host_backend.cpp", "simulator/http_server.cpp", "src/capture.cpp",
+                     "src/settings.cpp", "src/gallery.cpp", "src/images.cpp", "src/filters.cpp",
+                     "src/photo_store.cpp", "src/transfer.cpp"],
+}
+SUITES = tuple(SOURCES)
 
 def compiler():
     if os.environ.get("CXX"):
@@ -21,12 +35,13 @@ def compiler():
             return [name]
     raise SystemExit("No compiler. Windows: python tools/bootstrap.py; Linux: install g++.")
 
-def build(name, sources):
+def build(name, sources, extra_flags=None):
     output = ROOT / "build" / (name + (".exe" if sys.platform == "win32" else ""))
     output.parent.mkdir(exist_ok=True)
     cmd = compiler() + ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic", "-g",
                         "-I", str(ROOT / "include"), "-I", str(ROOT / "tests")]
     cmd += shlex.split(os.environ.get("CXXFLAGS", ""))
+    cmd += extra_flags or []
     cmd += [str(ROOT / path) for path in sources] + ["-o", str(output)]
     print("Building " + name, flush=True)
     environment = os.environ.copy()
@@ -42,8 +57,10 @@ def main():
     args = parser.parse_args()
     if args.action in ("test", "all"):
         for suite in ((args.suite,) if args.suite else SUITES):
-            source = {"capture": "capture", "storage": "photo_store", "filters": "filters"}[suite]
-            executable = build(suite + "_tests", [f"src/{source}.cpp", f"tests/{suite}_tests.cpp"])
+            flags = []
+            if suite in ("http", "host_backend"):
+                flags = ["-Isimulator", "-lws2_32" if sys.platform == "win32" else "-pthread"]
+            executable = build(suite + "_tests", SOURCES[suite] + [f"tests/{suite}_tests.cpp"], flags)
             subprocess.run([str(executable)], cwd=ROOT, check=True)
     if args.action in ("demo", "all"):
         build("mylo_demo", ["src/capture.cpp", "src/photo_store.cpp", "src/filters.cpp",

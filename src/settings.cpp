@@ -1,0 +1,50 @@
+#include "mylo/settings.hpp"
+#include <sstream>
+#include <map>
+namespace mylo {
+Settings normalize_settings(Settings value) {
+    if (static_cast<int>(value.filter) < 0 || static_cast<int>(value.filter) > 5) value.filter = FilterId::Clean;
+    if (value.brightness < 10 || value.brightness > 100) value.brightness = 80;
+    if (value.volume > 100) value.volume = 50;
+    if (value.shakal > 3) value.shakal = 0;
+    return value;
+}
+std::string encode_settings(const Settings& input) {
+    const auto s = normalize_settings(input);
+    std::ostringstream out;
+    out << "MYLO_SETTINGS 1\nfilter=" << static_cast<int>(s.filter) << "\nbrightness=" << int(s.brightness)
+        << "\nvolume=" << int(s.volume) << "\nmuted=" << s.muted << "\ndate_stamp=" << s.date_stamp << "\nshakal=" << int(s.shakal) << '\n';
+    return out.str();
+}
+Settings decode_settings(const std::string& encoded) {
+    Settings result;
+    if (encoded.size() > 4096) return result;
+    std::istringstream input(encoded);
+    std::string line;
+    if (!std::getline(input, line) || line != "MYLO_SETTINGS 1") return result;
+    std::map<std::string, int> values;
+    while (std::getline(input, line)) {
+        const auto split = line.find('=');
+        if (split == std::string::npos) continue;
+        const auto key = line.substr(0, split), token = line.substr(split + 1);
+        try {
+            std::size_t count = 0;
+            const auto number = std::stoi(token, &count);
+            if (count != token.size() || token.empty()) continue;
+            if (values.count(key)) return Settings{}; // ambiguous duplicate document
+            values.emplace(key, number);
+        } catch (...) { continue; }
+    }
+    auto get = [&](const char* key, int fallback, int low, int high) {
+        auto found = values.find(key);
+        return found != values.end() && found->second >= low && found->second <= high ? found->second : fallback;
+    };
+    result.filter = static_cast<FilterId>(get("filter", 0, 0, 5));
+    result.brightness = static_cast<std::uint8_t>(get("brightness", 80, 10, 100));
+    result.volume = static_cast<std::uint8_t>(get("volume", 50, 0, 100));
+    result.muted = get("muted", 0, 0, 1) != 0;
+    result.date_stamp = get("date_stamp", 0, 0, 1) != 0;
+    result.shakal = static_cast<std::uint8_t>(get("shakal", 0, 0, 3));
+    return result;
+}
+}

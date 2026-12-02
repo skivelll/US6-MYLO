@@ -1,0 +1,33 @@
+#pragma once
+#include "mylo/filters.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace mylo {
+struct Image { int width = 0, height = 0; std::vector<std::uint16_t> pixels; };
+enum class ImageError { None, InvalidJpeg, TooLarge, InvalidImage, InvalidDate, EncodeFailed };
+struct ImageResult {
+    Image image; ImageError error = ImageError::None;
+    explicit operator bool() const { return error == ImageError::None; }
+};
+struct JpegResult {
+    std::vector<std::uint8_t> bytes; int width = 0, height = 0;
+    ImageError error = ImageError::None;
+    explicit operator bool() const { return error == ImageError::None; }
+};
+struct CivilDate { int year = 0, month = 0, day = 0; };
+enum class Shakal { None, Light, Strong, Legendary };
+struct Effects {
+    FilterId filter = FilterId::Clean;
+    Shakal shakal = Shakal::None;
+    bool date_stamp = false;
+    std::optional<CivilDate> date;
+};
+bool valid_date(CivilDate date);
+ImageResult decode_jpeg(const std::vector<std::uint8_t>& bytes, std::size_t max_pixels = 16000000);
+JpegResult encode_jpeg(const Image& image, int quality = 90);
+ImageResult apply_effects(const Image& source, const Effects& effects, int max_edge = 640);
+JpegResult process_jpeg(const std::vector<std::uint8_t>& bytes, const Effects& effects, int max_edge = 640);
+}
