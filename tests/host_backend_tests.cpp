@@ -59,10 +59,13 @@ int main(){
         Card card;auto backend=create_backend(card.root.string(),"");backend->capture();
         const auto number=backend->photos(1000000,3).at(0).id;
         CHECK(backend->start_transfer(false));CHECK(backend->status().find("http://127.0.0.1:")==0);
+        CHECK(backend->transfer_url()==backend->status());
+        CHECK(backend->wifi_qr_payload().empty());
         backend->capture();CHECK(!backend->remove_photo(number));
         CHECK(!backend->save_copy(number,backend->settings()));
         CHECK(backend->photos(1000000,3).empty());
         backend->stop_transfer();CHECK(backend->photos(1000000,3).size()==1);
+        CHECK(backend->transfer_url().empty());
         backend->capture();CHECK(backend->photos(1000000,3).size()==2);
         CHECK(!backend->start_transfer(true)); // never pretend desktop is USB MSC hardware
     });

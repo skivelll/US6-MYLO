@@ -22,6 +22,8 @@ public:
     virtual bool start_transfer(bool usb) = 0;
     virtual void stop_transfer() = 0;
     virtual bool transfer_active() const { return false; }
+    virtual std::string transfer_url() const { return {}; }
+    virtual std::string wifi_qr_payload() const { return {}; }
     virtual std::string status() = 0;
     virtual bool set_datetime(const std::string&) = 0;
     virtual bool date_time_valid() = 0;

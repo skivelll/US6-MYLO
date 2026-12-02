@@ -27,7 +27,8 @@ def main():
     if subprocess.check_output(['git','status','--porcelain'],cwd=ROOT,text=True).strip():
         raise SystemExit('Commit reviewed source changes before packaging.')
     revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
-    common={'LICENSE':ROOT/'LICENSE','NOTICE.md':ROOT/'NOTICE.md'}
+    common={'LICENSE':ROOT/'LICENSE','NOTICE.md':ROOT/'NOTICE.md',
+            'QR-generator-LICENSE.txt':ROOT/'third_party/QR-generator-LICENSE.txt'}
     simulator={**common,'mylo_simulator.exe':ROOT/'build/mylo_simulator.exe',
                'SDL2.dll':ROOT/'build/SDL2.dll','README.md':ROOT/'README.md',
                'UI_DESIGN.md':ROOT/'docs/UI_DESIGN.md','STATUS.md':ROOT/'docs/STATUS.md',

@@ -141,6 +141,7 @@ public:
     }
     void stop_transfer() override {transfer_.stop();drive_transfer();}
     bool transfer_active() const override {return !transfer_.camera_access();}
+    std::string transfer_url() const override {return transfer_.external_access()?server_.url():std::string{};}
     std::string status() override {return status_;}
     bool set_datetime(const std::string& text) override {
         if(text.size()!=16||text[4]!='-'||text[7]!='-'||text[10]!=' '||text[13]!=':') return bad_date();

@@ -151,6 +151,7 @@ void success_tone(const Settings& settings) {
 }
 class BoardBackend : public UiBackend {
     Settings value_;
+    std::string wifi_payload_, gallery_url_;
 public:
     void begin() {Preferences prefs; prefs.begin("mylo",true);value_=decode_settings(prefs.getString("settings","").c_str());prefs.end();
         if(value_.date_stamp&&!clock_set){date_needs_setting=true;value_.date_stamp=false;}}
@@ -225,6 +226,8 @@ public:
     bool start_transfer(bool usb) override;
     void stop_transfer() override;
     bool transfer_active() const override {return transfer_mode!=Transfer::None;}
+    std::string transfer_url() const override {return transfer_mode==Transfer::Wifi?gallery_url_:std::string{};}
+    std::string wifi_qr_payload() const override {return transfer_mode==Transfer::Wifi?wifi_payload_:std::string{};}
     std::string status() override{return message;}
     UiFrame live_frame() override {
         return preview(0,value_);
@@ -244,7 +247,9 @@ bool BoardBackend::start_transfer(bool usb) {
     char password[13];for(int i=0;i<12;++i)password[i]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[esp_random()%32];password[12]=0;
     WiFi.mode(WIFI_AP);if(!WiFi.softAP("US6-MYLO",password))return false;
     transfer_mode=Transfer::Wifi;
-    message=std::string("US6-MYLO / ")+password+" / "+WiFi.softAPIP().toString().c_str();
+    wifi_payload_=std::string("WIFI:T:WPA;S:US6-MYLO;P:")+password+";;";
+    gallery_url_=std::string("http://")+WiFi.softAPIP().toString().c_str()+"/";
+    message="Сканируйте QR на экране";
     server.begin();return true;
 }
 void BoardBackend::stop_transfer() {
@@ -252,6 +257,7 @@ void BoardBackend::stop_transfer() {
         if(!host_ejected){message="Сначала извлеките диск на ПК";return;}
         msc.mediaPresent(false);delay(100);ESP.restart();
     }
+    wifi_payload_.clear();gallery_url_.clear();
     server.stop();WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);transfer_mode=Transfer::None;message="Передача завершена";
 }
 void setup_web() {

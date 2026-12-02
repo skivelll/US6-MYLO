@@ -26,7 +26,25 @@ void DeviceUi::show(UiScreen screen) {
     else if(screen==UiScreen::Photo) { frame(backend_.preview(selected_,settings_),25,115); button("edit","Фильтр",5,145,110,event); button("copy","Копия",125,145,110,event); button("gallery","Назад",5,194,110,event); button("delete","Удалить",125,194,110,event); }
     else if(screen==UiScreen::Filters) { text(filter_name(settings_.filter),5,30,230); frame(backend_.preview(selected_,settings_),55,85); button("previous_filter","<",5,145,70,event); button("next_filter",">",165,145,70,event); button("filter_done","Готово",80,194,155,event); button("back","Назад",5,194,70,event); }
     else if(screen==UiScreen::Settings) { char b[40]; std::snprintf(b,sizeof b,"Яркость %d",int(settings_.brightness)); button("brightness",b,5,28,110,event); std::snprintf(b,sizeof b,"Звук %d",settings_.muted?0:int(settings_.volume)); button("volume",b,125,28,110,event); button("mute",settings_.muted?"Без звука":"Со звуком",5,74,110,event); button("date",settings_.date_stamp?"Дата: вкл":"Дата: выкл",125,74,110,event); const char* shakal[]{"Шакал: выкл","Шакал: 480px","Шакал: 240px","Шакал: 120px"}; button("shakal",shakal[settings_.shakal],5,120,110,event); button("clock","Задать дату",125,120,110,event); button("back","Назад",5,194,110,event); button("transfer","Передать",125,194,110,event); }
-    else if(screen==UiScreen::Transfer) { bounded_message(root_,backend_.status().c_str(),30,105); button("wifi","Wi-Fi",5,145,110,event); button("usb","USB",125,145,110,event); button("stop_transfer","Завершить",5,194,230,event); }
+    else if(screen==UiScreen::Transfer) {
+        const auto url=backend_.transfer_url(), network=backend_.wifi_qr_payload();
+        if(backend_.transfer_active() && !url.empty()) {
+            lv_label_set_text(lv_obj_get_child(root_,0),(qr_network_&&!network.empty())?"1. Подключите Wi-Fi":"2. Откройте фото");
+            auto* white=lv_obj_create(root_); lv_obj_remove_style_all(white);
+            lv_obj_clear_flag(white,LV_OBJ_FLAG_SCROLLABLE); lv_obj_set_pos(white,38,24); lv_obj_set_size(white,164,164);
+            lv_obj_set_style_bg_color(white,lv_color_white(),0); lv_obj_set_style_bg_opa(white,LV_OPA_COVER,0);
+            // 20px quiet zone: at least four modules even for the shortest QR.
+            auto* qr=lv_qrcode_create(white,124,lv_color_black(),lv_color_white()); lv_obj_set_pos(qr,20,20);
+            const auto payload=(qr_network_&&!network.empty())?network:url;
+            if(payload.size()>256 || lv_qrcode_update(qr,payload.data(),payload.size())!=LV_RES_OK) {
+                lv_obj_del(white); bounded_message(root_,"Не удалось создать QR",65,60);
+            } else controls_.push_back({"transfer_qr",qr});
+            if(!network.empty()) { button("qr_toggle",qr_network_?"Галерея":"Wi-Fi",5,194,110,event); button("stop_transfer","Завершить",125,194,110,event); }
+            else button("stop_transfer","Завершить",5,194,230,event);
+        } else {
+            bounded_message(root_,backend_.status().c_str(),30,105); button("wifi","Wi-Fi",5,145,110,event); button("usb","USB",125,145,110,event); button("stop_transfer","Завершить",5,194,230,event);
+        }
+    }
     else if(screen==UiScreen::DeleteConfirm) { text("Оригинал и его копии будут удалены.",8,50,224); button("keep","Оставить",5,194,110,event); button("confirm_delete","Удалить",125,194,110,event); }
     else if(screen==UiScreen::Clock) { char b[40]; std::snprintf(b,sizeof b,"%04d-%02d-%02d",year_,month_,day_); text(b,20,35,210); button("year","Год +",5,85,74,event); button("month","Мес +",83,85,74,event); button("day","День +",162,85,74,event); button("year_minus","Год -",5,132,74,event); button("month_minus","Мес -",83,132,74,event); button("day_minus","День -",162,132,74,event); button("clock_back","Назад",5,194,110,event); button("set_clock","Задать",125,194,110,event); }
 }
@@ -47,7 +65,8 @@ void DeviceUi::action(const std::string& id) {
     else if(id=="keep") show(UiScreen::Photo);
     else if(id=="confirm_delete") { if(backend_.remove_photo(selected_)) { before_=1000000; show(UiScreen::Gallery); } else bounded_message(root_,backend_.status().c_str(),130,32); }
     else if(id=="transfer") show(UiScreen::Transfer);
-    else if(id=="wifi"||id=="usb") { backend_.start_transfer(id=="usb"); show(UiScreen::Transfer); }
+    else if(id=="wifi"||id=="usb") { if(backend_.start_transfer(id=="usb")) qr_network_=!backend_.wifi_qr_payload().empty(); show(UiScreen::Transfer); }
+    else if(id=="qr_toggle") { qr_network_=!qr_network_; show(UiScreen::Transfer); }
     else if(id=="stop_transfer") { backend_.stop_transfer(); show(backend_.transfer_active()?UiScreen::Transfer:UiScreen::Settings); }
     else if(id=="clock") show(UiScreen::Clock);
     else if(id=="clock_back") show(UiScreen::Settings);

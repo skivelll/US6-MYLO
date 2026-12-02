@@ -30,6 +30,7 @@ private:
     std::uint32_t selected_ = 0, before_ = 1000000;
     int year_ = 2026, month_ = 1, day_ = 1;
     bool last_focus_failed_ = false;
+    bool qr_network_ = false;
     std::uint32_t last_live_tick_ = 0;
     std::vector<std::pair<std::string, lv_obj_t*>> controls_;
     lv_obj_t* button(const char* id, const char* text, int x, int y, int width, lv_event_cb_t callback);

@@ -8,6 +8,9 @@ The original license is also retained in firmware/LICENSE-LILYGO.txt.
 
 Third-party components retain their own licenses:
 
+- QR-Code-generator by Project Nayuki, bundled with pinned LVGL 8.3.11:
+  MIT license retained in third_party/QR-generator-LICENSE.txt.
+
 - stb JPEG implementation, commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799`:
   third_party/stb/LICENSE, public-domain/MIT dual license.
 - LVGL 8.3.11, commit `74d0a816a440eea53e030c4f1af842a94f7ce3d3`: MIT,
