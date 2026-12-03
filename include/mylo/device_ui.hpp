@@ -24,6 +24,7 @@ private:
     lv_obj_t* root_ = nullptr;
     lv_obj_t* status_ = nullptr;
     lv_obj_t* image_ = nullptr;
+    lv_obj_t* small_loader_ = nullptr;
     lv_img_dsc_t image_descriptor_{};
     UiFrame frame_;
     std::vector<UiPhoto> photos_;

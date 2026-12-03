@@ -13,6 +13,8 @@ public:
     virtual bool save_settings(const Settings&) = 0;
     virtual void capture() = 0;
     virtual bool focus_failed() { return false; }
+    // Explicit capture state; UI never infers work from translated status text.
+    virtual bool capture_busy() const { return false; }
     virtual void capture_unfocused() {}
     // Bounded page only. before=1000000 means newest; return IDs descending.
     virtual std::vector<UiPhoto> photos(std::uint32_t before = 1000000, std::size_t limit = 3) = 0;

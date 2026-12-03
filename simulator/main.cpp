@@ -1,10 +1,12 @@
 #include "mylo/device_ui.hpp"
+#include "mylo_loader.hpp"
 #ifndef MYLO_UI_TEST_ONLY
 #include "host_backend.hpp"
 #endif
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <array>
+#include <cstdio>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -12,13 +14,24 @@
 using namespace mylo;
 static std::array<uint16_t,240*240> pixels{};
 static bool pressed=false; static int mouse_x=0,mouse_y=0;
-static void flush(lv_disp_drv_t* driver,const lv_area_t* area,lv_color_t* data) { for(int y=area->y1;y<=area->y2;++y) for(int x=area->x1;x<=area->x2;++x) { if(x>=0&&x<240&&y>=0&&y<240) pixels[y*240+x]=data->full; ++data; } lv_disp_flush_ready(driver); }
+// Optional live target: headless runs keep both null. A synchronous lv_refr_now
+// must reach the window before the backend starts blocking work.
+static SDL_Renderer* live_renderer=nullptr;
+static SDL_Texture* live_texture=nullptr;
+static void present_frame() {
+    if(!live_renderer||!live_texture) return;
+    SDL_UpdateTexture(live_texture,nullptr,pixels.data(),480);
+    SDL_RenderClear(live_renderer); SDL_RenderCopy(live_renderer,live_texture,nullptr,nullptr);
+    SDL_RenderPresent(live_renderer);
+}
+static void flush(lv_disp_drv_t* driver,const lv_area_t* area,lv_color_t* data) { for(int y=area->y1;y<=area->y2;++y) for(int x=area->x1;x<=area->x2;++x) { if(x>=0&&x<240&&y>=0&&y<240) pixels[y*240+x]=data->full; ++data; } const bool last=lv_disp_flush_is_last(driver); lv_disp_flush_ready(driver); if(last) present_frame(); }
 static void pointer(lv_indev_drv_t*,lv_indev_data_t* data) { data->state=pressed?LV_INDEV_STATE_PRESSED:LV_INDEV_STATE_RELEASED; data->point.x=mouse_x; data->point.y=mouse_y; }
-static void pump(unsigned ms) { for(unsigned t=0;t<ms;t+=5) { lv_tick_inc(5); lv_timer_handler(); } }
+static void pump(unsigned ms) { for(unsigned elapsed=0;elapsed<ms;) { const unsigned step=std::min(5U,ms-elapsed); lv_tick_inc(step); lv_timer_handler(); elapsed+=step; } }
 static void screenshot(const char* filename) { lv_refr_now(nullptr); SDL_Surface* surface=SDL_CreateRGBSurfaceFrom(pixels.data(),240,240,16,480,0xf800,0x07e0,0x001f,0); if(!surface||SDL_SaveBMP(surface,filename)) throw std::runtime_error(SDL_GetError()); SDL_FreeSurface(surface); }
 class TestBackend:public UiBackend {
-public: Settings s{}; int captures=0,copies=0,deletes=0; bool transfer=false,usb_mode=false,clock=false,focus=false,fail_save=false,refuse_stop=false; FilterId last_filter=FilterId::Clean; std::string extra_status;
+public: Settings s{}; int captures=0,copies=0,deletes=0; bool transfer=false,usb_mode=false,clock=false,focus=false,fail_save=false,refuse_stop=false,busy=false; FilterId last_filter=FilterId::Clean; std::string extra_status;
 Settings settings() override{return s;} bool save_settings(const Settings& value) override{if(fail_save)return false;s=value;return true;}
+bool capture_busy() const override{return busy;}
 void capture() override{if(!transfer) ++captures;} bool focus_failed() override{return focus;} void capture_unfocused() override{focus=false;++captures;} std::vector<UiPhoto> photos(uint32_t before,std::size_t) override{return before>1?std::vector<UiPhoto>{{1,"MYLO_000001"}}:std::vector<UiPhoto>{};}
 UiFrame preview(uint32_t,const Settings& value) override{last_filter=value.filter;UiFrame f;f.width=160;f.height=100; f.pixels.assign(16000,0x9cf3); return f;}
 bool save_copy(uint32_t,const Settings&) override{++copies;return true;} bool remove_photo(uint32_t) override{++deletes;return true;}
@@ -30,18 +43,137 @@ std::string status() override{if(!extra_status.empty())return extra_status;retur
 };
 static void require(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
 static void click(DeviceUi& ui,const char* id){auto* object=ui.control(id);require(object,id); lv_obj_update_layout(object); lv_area_t area;lv_obj_get_coords(object,&area);mouse_x=(area.x1+area.x2)/2;mouse_y=(area.y1+area.y2)/2;pressed=true;pump(60);pressed=false;pump(60);}
+
+static void presentation_test() {
+    // A software SDL surface verifies that synchronous LVGL refresh presents
+    // immediately, without an outer event-loop iteration (busy overlay path).
+    auto* surface=SDL_CreateRGBSurfaceWithFormat(0,240,240,16,SDL_PIXELFORMAT_RGB565);
+    require(surface,"presentation test surface");
+    auto* renderer=SDL_CreateSoftwareRenderer(surface); require(renderer,"presentation test renderer");
+    auto* texture=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGB565,SDL_TEXTUREACCESS_STREAMING,240,240);
+    require(texture,"presentation test texture");
+    live_renderer=renderer; live_texture=texture;
+    auto* panel=lv_obj_create(lv_scr_act()); lv_obj_remove_style_all(panel);
+    lv_obj_set_pos(panel,0,0); lv_obj_set_size(panel,240,240);
+    lv_obj_set_style_bg_color(panel,lv_color_hex(0xf8edf2),0); lv_obj_set_style_bg_opa(panel,LV_OPA_COVER,0);
+    lv_refr_now(nullptr);
+    const auto presented=static_cast<uint16_t*>(surface->pixels)[120*(surface->pitch/2)+120];
+    const bool visible=presented==lv_color_hex(0xf8edf2).full;
+    live_texture=nullptr; live_renderer=nullptr;
+    SDL_DestroyTexture(texture); SDL_DestroyRenderer(renderer); SDL_FreeSurface(surface); lv_obj_del(panel);
+    require(visible,"synchronous LVGL refresh reaches SDL before event loop");
+    std::cout<<"PASS synchronous busy-frame presentation to SDL software surface\n";
+}
+static void loader_tests() {
+    const auto initial=lv_anim_count_running();
+    auto* parent=lv_obj_create(lv_scr_act()); lv_obj_remove_style_all(parent); lv_obj_set_size(parent,240,240);
+    for(bool large:{false,true}) {
+        auto* loader=create_loader(parent,large); lv_obj_set_pos(loader,10,20); pump(100);
+        require(lv_obj_get_width(loader)==(large?204:44),"loader width");
+        require(lv_obj_get_height(loader)==(large?154:22),"loader height");
+        lv_refr_now(nullptr); const auto first=pixels;
+        pump(1600); lv_refr_now(nullptr); require(pixels!=first,"loader changes rendered pixels");
+        auto* state=static_cast<loader_detail::State*>(lv_obj_get_user_data(loader));
+        require(state->phase>350&&state->phase<650,"loader consumes cigar through cycle");
+        pump(2300); require(state->phase<150,"loader replaces cigar on repeat");
+        lv_obj_del(loader); pump(50);
+        require(lv_anim_count_running()==initial,"loader deletes animation with object");
+    }
+    for(int n=0;n<8;++n) create_loader(parent,(n%2)==0);
+    lv_obj_del(parent); pump(100);
+    require(lv_anim_count_running()==initial,"parent deletion cancels all loader animations");
+    std::cout<<"PASS loaders: changing framebuffer, cycle reset, bounds and deletion lifecycle\n";
+}
+static void identity_screen(DeviceUi& ui,int mode) {
+    ui.show(mode==4?UiScreen::Viewfinder:UiScreen::Settings);
+    if(mode==1||mode==4) return;
+    if(mode==2) {
+        auto* overlay=lv_obj_create(lv_scr_act()); lv_obj_remove_style_all(overlay);
+        lv_obj_set_pos(overlay,0,0); lv_obj_set_size(overlay,240,240);
+        lv_obj_set_style_bg_color(overlay,lv_color_hex(0xf8edf2),0);
+        lv_obj_set_style_bg_opa(overlay,LV_OPA_COVER,0);
+        lv_obj_clear_flag(overlay,LV_OBJ_FLAG_SCROLLABLE);
+        auto* title=lv_label_create(overlay); lv_label_set_text(title,"US6:MYLO"); lv_obj_set_pos(title,8,8);
+        auto* loader=create_loader(overlay,true); lv_obj_set_pos(loader,18,36);
+        auto* text=lv_label_create(overlay); lv_label_set_text(text,"Читаем карту");
+        lv_obj_set_width(text,224); lv_obj_set_style_text_align(text,LV_TEXT_ALIGN_CENTER,0); lv_obj_set_pos(text,8,202);
+    } else {
+        auto* loader=create_loader(lv_scr_act(),false); lv_obj_set_pos(loader,190,168);
+        auto* text=lv_label_create(lv_scr_act()); lv_label_set_text(text,"Сохраняем настройки"); lv_obj_set_pos(text,6,172);
+    }
+}
+static void identity_sequence(DeviceUi& ui,int mode,const char* prefix) {
+    identity_screen(ui,mode); pump(20);
+    for(int index=0;index<40;++index) {
+        char filename[96];
+        std::snprintf(filename,sizeof(filename),"build/identity_%s_frame_%02d.bmp",prefix,index);
+        screenshot(filename); pump(96);
+    }
+}
+static int identity_preview(bool snapshots) {
+    TestBackend backend; DeviceUi ui(backend); ui.create();
+    if(snapshots) {
+        identity_screen(ui,1); pump(100); screenshot("build/identity_menu.bmp");
+        identity_screen(ui,4); pump(100); screenshot("build/identity_viewfinder.bmp");
+        identity_screen(ui,2); pump(100); screenshot("build/identity_large_start.bmp");
+        pump(1600); screenshot("build/identity_large_middle.bmp");
+        pump(1600); screenshot("build/identity_large_end.bmp");
+        pump(700); screenshot("build/identity_large_repeat.bmp");
+        identity_screen(ui,3); pump(100); screenshot("build/identity_small_start.bmp");
+        pump(1600); screenshot("build/identity_small_middle.bmp");
+        pump(1600); screenshot("build/identity_small_end.bmp");
+        identity_sequence(ui,2,"large"); identity_sequence(ui,3,"small");
+        std::cout<<"PASS identity snapshots: build/identity_*.bmp\n"; return 0;
+    }
+    identity_screen(ui,1);
+    std::cout<<"Identity preview: 1 menu, 2 full-screen loader, 3 small loader, 4 viewfinder; mouse navigates, Space shutter, Esc exits. Loader screens are demonstrations.\n";
+    auto* window=SDL_CreateWindow("US6:MYLO | 1 Menu  2 Cat  3 Cigar  4 Camera",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,720,720,SDL_WINDOW_SHOWN);
+    if(!window) throw std::runtime_error(SDL_GetError());
+    auto* renderer=SDL_CreateRenderer(window,-1,SDL_RENDERER_SOFTWARE); if(!renderer) throw std::runtime_error(SDL_GetError());
+    auto* texture=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGB565,SDL_TEXTUREACCESS_STREAMING,240,240); if(!texture) throw std::runtime_error(SDL_GetError());
+    live_renderer=renderer; live_texture=texture;
+    bool running=true; uint32_t previous=SDL_GetTicks(); int mode=1;
+    while(running) {
+        SDL_Event event;
+        while(SDL_PollEvent(&event)) {
+            if(event.type==SDL_QUIT) running=false;
+            if(event.type==SDL_KEYDOWN&&!event.key.repeat) {
+                auto key=event.key.keysym.sym;
+                if(key==SDLK_ESCAPE) running=false;
+                if(key>=SDLK_1&&key<=SDLK_4) { pressed=false; mode=int(key-SDLK_0); identity_screen(ui,mode); }
+                if(key==SDLK_SPACE&&(mode==1||mode==4)) ui.shutter();
+            }
+            if(mode==1||mode==4) {
+                if(event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP) pressed=event.type==SDL_MOUSEBUTTONDOWN;
+                if(event.type==SDL_MOUSEMOTION||event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP) {
+                    int x,y; SDL_GetMouseState(&x,&y); mouse_x=x/3; mouse_y=y/3;
+                }
+            }
+        }
+        const auto now=SDL_GetTicks(); lv_tick_inc(now-previous); previous=now;
+        if(mode==1||mode==4) ui.refresh();
+        lv_timer_handler(); SDL_UpdateTexture(texture,nullptr,pixels.data(),480);
+        SDL_RenderClear(renderer); SDL_RenderCopy(renderer,texture,nullptr,nullptr); SDL_RenderPresent(renderer); SDL_Delay(5);
+    }
+    live_texture=nullptr; live_renderer=nullptr; SDL_DestroyTexture(texture); SDL_DestroyRenderer(renderer); SDL_DestroyWindow(window); return 0;
+}
+
 int main(int argc,char** argv){try {
 const bool tests=argc>1&&std::string(argv[1])=="--self-test";
 const bool snapshot=argc==4&&std::string(argv[1])=="--snapshot";
+const bool identity=argc>1&&std::string(argv[1])=="--identity-preview";
+const bool identity_snapshots=argc>1&&std::string(argv[1])=="--identity-snapshot";
 SDL_SetMainReady();
-if(SDL_Init((tests||snapshot)?0:SDL_INIT_VIDEO)!=0)throw std::runtime_error(SDL_GetError());
+if(SDL_Init((tests||snapshot||identity_snapshots)?0:SDL_INIT_VIDEO)!=0)throw std::runtime_error(SDL_GetError());
 lv_init(); static std::array<lv_color_t,240*20> buffer;static lv_disp_draw_buf_t draw;lv_disp_draw_buf_init(&draw,buffer.data(),nullptr,buffer.size());static lv_disp_drv_t display;lv_disp_drv_init(&display);display.hor_res=240;display.ver_res=240;display.flush_cb=flush;display.draw_buf=&draw;lv_disp_drv_register(&display);static lv_indev_drv_t input;lv_indev_drv_init(&input);input.type=LV_INDEV_TYPE_POINTER;input.read_cb=pointer;lv_indev_drv_register(&input);
-if(tests){TestBackend backend;DeviceUi ui(backend);ui.create();pump(100);backend.extra_status="Готово / батарея: нет данных. Очень длинное сообщение об ошибке карты памяти и дополнительных подробностях.";ui.refresh();pump(30);require(ui.control("status"),"status semantic control");lv_area_t status_area;lv_obj_get_coords(ui.control("status"),&status_area);require(status_area.y1>=156&&status_area.y2<194,"long status stays above navigation");screenshot("build/ui_long_status.bmp");backend.focus=true;ui.refresh();pump(30);lv_obj_get_coords(ui.control("status"),&status_area);lv_area_t unfocused_area;lv_obj_get_coords(ui.control("unfocused"),&unfocused_area);require(status_area.y1>=112&&status_area.y2<unfocused_area.y1,"focus error status stays above unfocused button");screenshot("build/ui_focus_failed.bmp");backend.focus=false;backend.extra_status.clear();ui.refresh();pump(30);screenshot("build/ui_viewfinder.bmp");click(ui,"filters");require(ui.screen()==UiScreen::Filters,"filter navigation");click(ui,"next_filter");screenshot("build/ui_filter.bmp");click(ui,"filter_done");require(backend.s.filter==FilterId::WarmMemory,"filter persistence");click(ui,"filters");click(ui,"next_filter");click(ui,"back");require(backend.last_filter==backend.s.filter,"cancel filter rolls back preview");click(ui,"filters");click(ui,"next_filter");backend.fail_save=true;click(ui,"filter_done");require(backend.last_filter==backend.s.filter,"failed filter commit rolls back");backend.fail_save=false;click(ui,"back");click(ui,"settings");click(ui,"brightness");require(backend.s.brightness==90,"brightness persistence");backend.fail_save=true;click(ui,"brightness");require(backend.s.brightness==90,"failed brightness stays persisted value");require(std::string(lv_label_get_text(lv_obj_get_child(ui.control("brightness"),0))).find("90")!=std::string::npos,"failed brightness label rolls back");backend.fail_save=false;screenshot("build/ui_settings.bmp");click(ui,"back");ui.shutter();require(backend.captures==1,"shutter");click(ui,"gallery");click(ui,"photo:1");click(ui,"copy");require(backend.copies==1,"save copy");click(ui,"delete");click(ui,"keep");require(backend.deletes==0,"cancel delete");click(ui,"delete");click(ui,"confirm_delete");require(backend.deletes==1,"confirm delete");ui.shutter();click(ui,"settings");click(ui,"transfer");click(ui,"usb");require(backend.transfer_active(),"USB transfer active");require(!ui.control("transfer_qr"),"USB must never show a Wi-Fi QR");require(!ui.control("wifi")&&!ui.control("usb"),"active USB has no mode-switch buttons");screenshot("build/ui_usb_transfer.bmp");ui.shutter();require(backend.captures==1,"USB blocks shutter");click(ui,"stop_transfer");click(ui,"transfer");click(ui,"wifi");require(ui.control("transfer_qr"),"wifi join QR visible");screenshot("build/ui_qr_wifi.bmp");click(ui,"qr_toggle");require(ui.control("transfer_qr"),"gallery QR visible");screenshot("build/ui_qr_gallery.bmp");backend.qr_url="http://127.0.0.1:54321/?token=0123456789abcdef0123456789abcdef";ui.show(UiScreen::Transfer);require(ui.control("transfer_qr"),"authenticated gallery QR visible");screenshot("build/ui_qr_token.bmp");ui.shutter();require(backend.captures==1,"transfer blocks shutter");backend.refuse_stop=true;click(ui,"stop_transfer");require(ui.screen()==UiScreen::Transfer,"refused eject stays transfer screen");ui.shutter();require(backend.captures==1,"refused eject keeps shutter locked");backend.refuse_stop=false;click(ui,"stop_transfer");require(!backend.transfer,"stop transfer");require(ui.screen()==UiScreen::Settings,"successful eject exits transfer");click(ui,"date");require(ui.screen()==UiScreen::Clock,"date requires explicit clock");click(ui,"set_clock");require(backend.clock,"explicit clock set");click(ui,"date");require(backend.s.date_stamp,"date persisted");click(ui,"back");backend.focus=true;ui.refresh();click(ui,"unfocused");require(backend.captures==2&&!backend.focus,"explicit unfocused shot");std::cout<<"PASS LVGL pointer input: navigation, persistence, capture, preview, delete confirmation, transfer lock\n";return 0;}
+if(identity||identity_snapshots) return identity_preview(identity_snapshots);
+if(tests) { presentation_test(); loader_tests(); }
+if(tests){TestBackend backend;DeviceUi ui(backend);ui.create();pump(100);const auto before_busy=lv_anim_count_running();backend.busy=true;ui.refresh();pump(50);require(ui.control("capture_loader"),"capture busy shows small loader");ui.shutter();require(backend.captures==0,"busy capture blocks second shutter");backend.busy=false;ui.refresh();pump(50);require(!ui.control("capture_loader"),"completed capture removes small loader");backend.busy=true;ui.refresh();ui.show(UiScreen::Settings);pump(50);require(!ui.control("capture_loader")&&lv_anim_count_running()==before_busy,"screen switch destroys capture loader");backend.busy=false;ui.show(UiScreen::Viewfinder);pump(100);backend.extra_status="Готово / батарея: нет данных. Очень длинное сообщение об ошибке карты памяти и дополнительных подробностях.";ui.refresh();pump(30);require(ui.control("status"),"status semantic control");lv_area_t status_area;lv_obj_get_coords(ui.control("status"),&status_area);require(status_area.y1>=156&&status_area.y2<194,"long status stays above navigation");screenshot("build/ui_long_status.bmp");backend.focus=true;ui.refresh();pump(30);lv_obj_get_coords(ui.control("status"),&status_area);lv_area_t unfocused_area;lv_obj_get_coords(ui.control("unfocused"),&unfocused_area);require(status_area.y1>=112&&status_area.y2<unfocused_area.y1,"focus error status stays above unfocused button");screenshot("build/ui_focus_failed.bmp");backend.focus=false;backend.extra_status.clear();ui.refresh();pump(30);screenshot("build/ui_viewfinder.bmp");click(ui,"filters");require(ui.screen()==UiScreen::Filters,"filter navigation");click(ui,"next_filter");screenshot("build/ui_filter.bmp");click(ui,"filter_done");require(backend.s.filter==FilterId::WarmMemory,"filter persistence");click(ui,"filters");click(ui,"next_filter");click(ui,"back");require(backend.last_filter==backend.s.filter,"cancel filter rolls back preview");click(ui,"filters");click(ui,"next_filter");backend.fail_save=true;click(ui,"filter_done");require(backend.last_filter==backend.s.filter,"failed filter commit rolls back");backend.fail_save=false;click(ui,"back");click(ui,"settings");click(ui,"brightness");require(backend.s.brightness==90,"brightness persistence");backend.fail_save=true;click(ui,"brightness");require(backend.s.brightness==90,"failed brightness stays persisted value");require(std::string(lv_label_get_text(lv_obj_get_child(ui.control("brightness"),0))).find("90")!=std::string::npos,"failed brightness label rolls back");backend.fail_save=false;screenshot("build/ui_settings.bmp");click(ui,"back");ui.shutter();require(backend.captures==1,"shutter");click(ui,"gallery");click(ui,"photo:1");click(ui,"copy");require(backend.copies==1,"save copy");click(ui,"delete");click(ui,"keep");require(backend.deletes==0,"cancel delete");click(ui,"delete");click(ui,"confirm_delete");require(backend.deletes==1,"confirm delete");ui.shutter();click(ui,"settings");click(ui,"transfer");click(ui,"usb");require(backend.transfer_active(),"USB transfer active");require(!ui.control("transfer_qr"),"USB must never show a Wi-Fi QR");require(!ui.control("wifi")&&!ui.control("usb"),"active USB has no mode-switch buttons");screenshot("build/ui_usb_transfer.bmp");ui.shutter();require(backend.captures==1,"USB blocks shutter");click(ui,"stop_transfer");click(ui,"transfer");click(ui,"wifi");require(ui.control("transfer_qr"),"wifi join QR visible");screenshot("build/ui_qr_wifi.bmp");click(ui,"qr_toggle");require(ui.control("transfer_qr"),"gallery QR visible");screenshot("build/ui_qr_gallery.bmp");backend.qr_url="http://127.0.0.1:54321/?token=0123456789abcdef0123456789abcdef";ui.show(UiScreen::Transfer);require(ui.control("transfer_qr"),"authenticated gallery QR visible");screenshot("build/ui_qr_token.bmp");ui.shutter();require(backend.captures==1,"transfer blocks shutter");backend.refuse_stop=true;click(ui,"stop_transfer");require(ui.screen()==UiScreen::Transfer,"refused eject stays transfer screen");ui.shutter();require(backend.captures==1,"refused eject keeps shutter locked");backend.refuse_stop=false;click(ui,"stop_transfer");require(!backend.transfer,"stop transfer");require(ui.screen()==UiScreen::Settings,"successful eject exits transfer");click(ui,"date");require(ui.screen()==UiScreen::Clock,"date requires explicit clock");click(ui,"set_clock");require(backend.clock,"explicit clock set");click(ui,"date");require(backend.s.date_stamp,"date persisted");click(ui,"back");backend.focus=true;ui.refresh();click(ui,"unfocused");require(backend.captures==2&&!backend.focus,"explicit unfocused shot");std::cout<<"PASS LVGL pointer input: navigation, persistence, capture, preview, delete confirmation, transfer lock\n";return 0;}
 if(argc<3){std::cerr<<"Usage: mylo_simulator <card-directory> <source.jpg>\n       mylo_simulator --self-test\n";return 2;}
 #ifndef MYLO_UI_TEST_ONLY
 auto backend=create_backend(argv[snapshot?2:1],argv[snapshot?3:2]); DeviceUi ui(*backend);ui.create();
-if(snapshot) { pump(100); screenshot("build/ui_real_viewfinder.bmp"); ui.shutter(); click(ui,"filters"); click(ui,"next_filter"); screenshot("build/ui_real_filter.bmp"); click(ui,"filter_done"); click(ui,"gallery"); auto photos=backend->photos(); require(!photos.empty(),"snapshot capture"); click(ui,("photo:"+std::to_string(photos.front().id)).c_str()); screenshot("build/ui_real_photo.bmp"); std::cout<<"PASS actual backend snapshots\n"; return 0; }
-SDL_Window* window=SDL_CreateWindow("US6:MYLO — simulator (Space: shutter)",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,720,720,SDL_WINDOW_SHOWN);if(!window)throw std::runtime_error(SDL_GetError());SDL_Renderer* renderer=SDL_CreateRenderer(window,-1,SDL_RENDERER_SOFTWARE);if(!renderer)throw std::runtime_error(SDL_GetError());SDL_Texture* texture=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGB565,SDL_TEXTUREACCESS_STREAMING,240,240);if(!texture)throw std::runtime_error(SDL_GetError());bool running=true;uint32_t previous=SDL_GetTicks();while(running){SDL_Event event;while(SDL_PollEvent(&event)){if(event.type==SDL_QUIT)running=false;if(event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP)pressed=event.type==SDL_MOUSEBUTTONDOWN;if(event.type==SDL_MOUSEMOTION||event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP){int x,y;SDL_GetMouseState(&x,&y);mouse_x=x/3;mouse_y=y/3;}if(event.type==SDL_KEYDOWN&&event.key.keysym.sym==SDLK_SPACE&&!event.key.repeat)ui.shutter();}uint32_t now=SDL_GetTicks();lv_tick_inc(now-previous);previous=now;ui.refresh();lv_timer_handler();SDL_UpdateTexture(texture,nullptr,pixels.data(),480);SDL_RenderClear(renderer);SDL_RenderCopy(renderer,texture,nullptr,nullptr);SDL_RenderPresent(renderer);SDL_Delay(5);}SDL_DestroyTexture(texture);SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);return 0;
+if(snapshot) { pump(100); screenshot("build/ui_real_viewfinder.bmp"); ui.shutter(); click(ui,"filters"); click(ui,"next_filter"); screenshot("build/ui_real_filter.bmp"); click(ui,"filter_done"); click(ui,"gallery"); auto photos=backend->photos(); require(!photos.empty(),"snapshot capture"); click(ui,("photo:"+std::to_string(photos.front().id)).c_str()); screenshot("build/ui_real_photo.bmp"); click(ui,"copy"); require(backend->status()=="Копия сохранена","real snapshot derivative save"); ui.shutter(); click(ui,"settings"); const auto old_brightness=backend->settings().brightness; click(ui,"brightness"); require(backend->settings().brightness!=old_brightness,"real snapshot settings save"); screenshot("build/ui_real_settings.bmp"); click(ui,"transfer"); click(ui,"wifi"); require(ui.control("transfer_qr"),"real snapshot gallery QR"); screenshot("build/ui_real_transfer.bmp"); click(ui,"stop_transfer"); require(!backend->transfer_active(),"real snapshot transfer stopped"); std::cout<<"PASS actual backend snapshots\n"; return 0; }
+SDL_Window* window=SDL_CreateWindow("US6:MYLO — simulator (Space: shutter)",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,720,720,SDL_WINDOW_SHOWN);if(!window)throw std::runtime_error(SDL_GetError());SDL_Renderer* renderer=SDL_CreateRenderer(window,-1,SDL_RENDERER_SOFTWARE);if(!renderer)throw std::runtime_error(SDL_GetError());SDL_Texture* texture=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGB565,SDL_TEXTUREACCESS_STREAMING,240,240);if(!texture)throw std::runtime_error(SDL_GetError());live_renderer=renderer;live_texture=texture;bool running=true;uint32_t previous=SDL_GetTicks();while(running){SDL_Event event;while(SDL_PollEvent(&event)){if(event.type==SDL_QUIT)running=false;if(event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP)pressed=event.type==SDL_MOUSEBUTTONDOWN;if(event.type==SDL_MOUSEMOTION||event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP){int x,y;SDL_GetMouseState(&x,&y);mouse_x=x/3;mouse_y=y/3;}if(event.type==SDL_KEYDOWN&&event.key.keysym.sym==SDLK_SPACE&&!event.key.repeat)ui.shutter();}uint32_t now=SDL_GetTicks();lv_tick_inc(now-previous);previous=now;ui.refresh();lv_timer_handler();SDL_UpdateTexture(texture,nullptr,pixels.data(),480);SDL_RenderClear(renderer);SDL_RenderCopy(renderer,texture,nullptr,nullptr);SDL_RenderPresent(renderer);SDL_Delay(5);}live_texture=nullptr;live_renderer=nullptr;SDL_DestroyTexture(texture);SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);return 0;
 return 0;
 #endif
 return 2;

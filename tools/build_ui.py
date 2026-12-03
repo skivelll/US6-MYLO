@@ -13,7 +13,7 @@ def main():
     sources=list((lv/'src').rglob('*.c'))+[ROOT/'ui/mylo_font.c']
     def one(source):
         obj=output/(hashlib.sha1((str(source)+(ROOT/'ui/lv_conf.h').read_text()).encode()).hexdigest()+'.o')
-        if not obj.exists() or obj.stat().st_mtime<source.stat().st_mtime:
+        if '--rebuild' in sys.argv or not obj.exists() or obj.stat().st_mtime<source.stat().st_mtime:
             subprocess.run(cc+['-std=c99','-O1']+includes+['-c',str(source),'-o',str(obj)],env=env,check=True,stdout=subprocess.DEVNULL)
         return str(obj)
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:objects=list(pool.map(one,sources))

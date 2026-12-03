@@ -168,6 +168,10 @@ public:
         capture_controller.press();capture_controller.release();
     }
     bool focus_failed() override {return capture_controller.state()==CaptureState::FocusFailed;}
+    bool capture_busy() const override {
+        const auto state=capture_controller.state();
+        return state==CaptureState::Focusing || state==CaptureState::Capturing || state==CaptureState::Saving;
+    }
     void capture_unfocused() override {if(transfer_mode==Transfer::None)capture_controller.accept_unfocused();}
     bool set_datetime(const std::string& text) override {
         int y,m,d,h,minute,n=0;
