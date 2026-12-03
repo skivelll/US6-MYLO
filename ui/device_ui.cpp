@@ -42,7 +42,7 @@ void DeviceUi::show(UiScreen screen) {
             if(!network.empty()) { button("qr_toggle",qr_network_?"Галерея":"Wi-Fi",5,194,110,event); button("stop_transfer","Завершить",125,194,110,event); }
             else button("stop_transfer","Завершить",5,194,230,event);
         } else {
-            bounded_message(root_,backend_.status().c_str(),30,105); button("wifi","Wi-Fi",5,145,110,event); button("usb","USB",125,145,110,event); button("stop_transfer","Завершить",5,194,230,event);
+            bounded_message(root_,backend_.status().c_str(),30,105); if(!backend_.transfer_active()) { button("wifi","Wi-Fi",5,145,110,event); button("usb","USB",125,145,110,event); } button("stop_transfer","Завершить",5,194,230,event);
         }
     }
     else if(screen==UiScreen::DeleteConfirm) { text("Оригинал и его копии будут удалены.",8,50,224); button("keep","Оставить",5,194,110,event); button("confirm_delete","Удалить",125,194,110,event); }
