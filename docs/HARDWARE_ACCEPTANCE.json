@@ -3,8 +3,8 @@
   "stage": "working hardware prototype; partial acceptance",
   "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
   "installed_main": {
-    "sha256": "67fe0c09699386f9d2ab36012906f4867f48de23106bffc15a8551890c8b97f9",
-    "bytes": 1415072,
+    "sha256": "7d17bccb9b3cea5105c2988938d02a1e36337405f225afbfced210b1207a257a",
+    "bytes": 1414880,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -12,10 +12,26 @@
     "camera": 1,
     "audio_ready": 1,
     "audio_error": 0,
-    "wifi_mode_after_test": 0
+    "wifi_mode_after_test": 0,
+    "latest_change": "canonical original filename in HTTP download header",
+    "latest_validation": "app-only flash hash verified and COM5 status checked; actual file download pending microSD"
   },
   "validation": {
     "host_tests_passed": 61,
+    "stage5_host_files": {
+      "scope": "HostBackend and real JPEG files over loopback HTTP; not device SD/WiFi/USB",
+      "source": "user-provided photo3 of parts, 1280x960; not an OV5640 capture",
+      "JPEG_files": 144,
+      "originals": 49,
+      "copies": 95,
+      "automatic_combinations": 48,
+      "manual_combinations": 48,
+      "originals_unchanged": true,
+      "automatic_manual_effects_identical": true,
+      "HTTP_downloads_byte_identical": true,
+      "date_stamp_visually_checked": "2026-12-09",
+      "report": "E:/US6CAM/hardware/stage5_20261209/host_photo_flow_final/report.json"
+    },
     "native_ui_tests": "passed",
     "firmware_targets": [
       "mylo",
@@ -43,9 +59,9 @@
     }
   },
   "limitations": {
-    "focus": "AF command completes but sharpness not improved; deferred by user",
+    "focus": "optical assessment deferred by user until assembly; loose lens suspected by user, not verified",
     "microSD_and_USB_MSC": "card absent; excluded from physical tests",
-    "battery": "user reports operation after resoldering; polarity not measured; charging current/charging not verified",
+    "battery": "user reports operation after resoldering; currently attached with toggle off per user; polarity not measured; charging current/charging not verified",
     "antenna_range_gain": "not measured"
   }
 }

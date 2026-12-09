@@ -16,6 +16,14 @@ jobs:
         run: python tools/bootstrap.py
       - name: Build all host tests and demonstration
         run: python tools/run.py all
+      - name: Verify actual JPEG matrix and byte-identical HTTP downloads
+        run: python tools/verify_photo_flow.py --output build/ci-photo-flow
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mylo-photo-flow-${{ runner.os }}
+          path: |
+            build/ci-photo-flow/report.json
+            build/ci-photo-flow/probe.log
       - name: Fetch pinned native UI dependencies
         if: runner.os == 'Windows'
         run: python tools/bootstrap_ui.py

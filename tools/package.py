@@ -71,7 +71,7 @@ def main():
     subprocess.run(['git','archive','--format=zip','--output',str(source_archive),'HEAD'],cwd=ROOT,check=True)
     common={'LICENSE':ROOT/'LICENSE','NOTICE.md':ROOT/'NOTICE.md',
             'QR-generator-LICENSE.txt':ROOT/'third_party/QR-generator-LICENSE.txt',
-            'SOURCE.zip':source_archive}
+            'SOURCE.zip':source_archive,'STAGE5.md':ROOT/'docs/STAGE5.md'}
     simulator={**common,'mylo_simulator.exe':ROOT/'build/mylo_simulator.exe',
                'SDL2.dll':ROOT/'build/SDL2.dll','README.md':ROOT/'README.md',
                'UI_DESIGN.md':ROOT/'docs/UI_DESIGN.md','STATUS.md':ROOT/'docs/STATUS.md',

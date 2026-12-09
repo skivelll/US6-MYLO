@@ -365,7 +365,8 @@ void setup_web() {
         for(auto c:id)if(c<'0'||c>'9'){server.send(400);return;}
         auto number=id.toInt();if(number<1||number>999999){server.send(400);return;}
         BusLock lock;File file=card.open(photo_path(number));if(!file){server.send(404);return;}
-        server.sendHeader("Content-Disposition","attachment; filename=MYLO_"+String(number)+".JPG");server.streamFile(file,"image/jpeg");file.close();
+        const String filename=photo_filename({static_cast<std::uint32_t>(number),0}).c_str();
+        server.sendHeader("Content-Disposition","attachment; filename="+filename);server.streamFile(file,"image/jpeg");file.close();
     });
     server.on("/file",HTTP_GET,[]{
         if(transfer_mode!=Transfer::Wifi){server.send(409);return;}
