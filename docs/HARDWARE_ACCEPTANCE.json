@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-09",
+  "stage": "working hardware prototype; partial acceptance",
+  "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
+  "installed_main": {
+    "sha256": "67fe0c09699386f9d2ab36012906f4867f48de23106bffc15a8551890c8b97f9",
+    "bytes": 1415072,
+    "flash_hash_verified": true,
+    "serial_port": "COM5",
+    "baud": 115200,
+    "diagnostic": 0,
+    "camera": 1,
+    "audio_ready": 1,
+    "audio_error": 0,
+    "wifi_mode_after_test": 0
+  },
+  "validation": {
+    "host_tests_passed": 61,
+    "native_ui_tests": "passed",
+    "firmware_targets": [
+      "mylo",
+      "diagnostics"
+    ],
+    "speaker": "user heard clear240ms tone after GPIO18 activeLOW correction; PCM15360 bytes, error0",
+    "wifi_scan": {
+      "networks": 3,
+      "rssi_dbm": [
+        -69,
+        -86,
+        -90
+      ]
+    },
+    "wifi_link": {
+      "phone_association": true,
+      "rssi_dbm": -31,
+      "both_QRs_scanned": true,
+      "HTTP_GET_observed": true,
+      "user_confirmed_page_opened": true
+    },
+    "IO17": {
+      "physical_presses": 1,
+      "physical_releases": 1
+    }
+  },
+  "limitations": {
+    "focus": "AF command completes but sharpness not improved; deferred by user",
+    "microSD_and_USB_MSC": "card absent; excluded from physical tests",
+    "battery": "user reports operation after resoldering; polarity not measured; charging current/charging not verified",
+    "antenna_range_gain": "not measured"
+  }
+}

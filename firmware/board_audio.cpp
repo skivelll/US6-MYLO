@@ -90,7 +90,9 @@ bool audio_begin() {
     if(initializing.test_and_set()){Serial.println("AUDIO begin already_in_progress");return false;}
     struct InitializationGuard {~InitializationGuard(){initializing.clear();}} guard;
     if(ready.load())return true;
-    pinMode(MP34DT05TR_MAX98357_EN,OUTPUT);digitalWrite(MP34DT05TR_MAX98357_EN,HIGH);
+    // V1.2 Q4 pulls MAX98357 SD_MODE up when this shared P-MOS gate is LOW.
+    // HIGH shuts down the amplifier even though I2S writes still succeed.
+    digitalWrite(MP34DT05TR_MAX98357_EN,LOW);pinMode(MP34DT05TR_MAX98357_EN,OUTPUT);
     i2s_config_t config{};
     config.mode=static_cast<i2s_mode_t>(I2S_MODE_MASTER|I2S_MODE_TX);
     config.sample_rate=sample_rate;config.bits_per_sample=I2S_BITS_PER_SAMPLE_16BIT;
@@ -112,7 +114,7 @@ bool audio_begin() {
         i2s_driver_uninstall(port);return false;
     }
     ready=true;last_error=ESP_OK;
-    Serial.println("AUDIO ready I2S1 BCLK=41 LRCLK=42 DATA=39 EN=18 stereo_16bit_16000");
+    Serial.println("AUDIO ready I2S1 BCLK=41 LRCLK=42 DATA=39 EN=18 active_low=1 stereo_16bit_16000");
     return true;
 }
 bool audio_play_success(std::uint8_t volume,bool muted) {

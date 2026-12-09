@@ -24,12 +24,17 @@ def hardware_validation():
                            'last_observed_fitted_pixels': [90, 120]},
         'autofocus': {'status': 'deferred_by_user', 'device_reported_completion_ms': 1075,
                       'visual_sharpness_improved': False},
-        'io17': {'status': 'pending_physical_confirmation'},
-        'speaker': {'status': 'pending_physical_confirmation'},
-        'wifi_antenna': {'status': 'pending_physical_confirmation'},
+        'io17': {'status': 'physical_press_release_logged', 'presses': 1, 'releases': 1},
+        'speaker': {'status': 'user_heard_clear_diagnostic_tone', 'enable_gpio18': 'active_low',
+                    'pcm_bytes': 15360, 'i2s_error': 0, 'tone_ms': 240},
+        'wifi_antenna': {'status': 'scan_and_phone_association_confirmed', 'nearby_networks': 3,
+                         'scan_rssi_dbm': [-69, -86, -90], 'phone_rssi_dbm': -31,
+                         'http_page': 'user_confirmed_and_HTTP_GET_logged',
+                         'both_QRs': 'physically_scanned', 'range_and_antenna_gain': 'not_measured'},
         'microsd_and_usb_msc': {'status': 'excluded_by_user_card_absent'},
-        'power': {'tested_source': 'USB only', 'battery': 'disconnected',
-                  'connector_polarity': 'not_verified', 'charging_current_and_charging': 'not_verified'},
+        'power': {'tested_source': 'USB during bring-up; user later left battery connected',
+                  'battery': 'user_reports_power_after_resoldering',
+                  'connector_polarity': 'not_measured', 'charging_current_and_charging': 'not_verified'},
     }
 
 def package(name, files, revision, note):
@@ -78,6 +83,7 @@ def main():
             'Windows simulator; generated scene if source omitted. START_MYLO.cmd creates a private card folder. No real camera or USB MSC on PC.')
     firmware={**common,'FIRST_BOOT.md':ROOT/'docs/FIRST_BOOT.md','HARDWARE.md':ROOT/'docs/HARDWARE.md',
               'STATUS.md':ROOT/'docs/STATUS.md','AUDIO.md':ROOT/'docs/AUDIO.md',
+              'HARDWARE_ACCEPTANCE.json':ROOT/'docs/HARDWARE_ACCEPTANCE.json',
               'WIFI.md':ROOT/'docs/WIFI.md',
               'platformio.ini':ROOT/'platformio.ini','LILYGO-LICENSE.txt':ROOT/'firmware/LICENSE-LILYGO.txt'}
     for target in ('mylo','diagnostics'):
@@ -89,7 +95,7 @@ def main():
                       '3270font-COPYRIGHT.txt':ROOT/'assets/fonts/COPYRIGHT.txt'}.items():
         firmware[name]=path
     package('MYLO_ESP32S3_PROTOTYPE',firmware,revision,
-            'Hardware prototype for LILYGO T-Camera Plus S3 V1.2 / OV5640. Partial development-build validation is recorded separately from acceptance of these images. See STATUS.md and FIRST_BOOT.md; USB-only bring-up, SD absent and visual AF quality deferred.')
+            'Hardware prototype for LILYGO T-Camera Plus S3 V1.2 / OV5640. Partial development-build validation is recorded separately from acceptance of these images. See STATUS.md and HARDWARE_ACCEPTANCE.json; microSD absent, visual AF quality deferred, charging unverified.')
     combined=dict(simulator)
     combined.update({'firmware/'+name:path for name,path in firmware.items()})
     package('US6_MYLO_PROTOTYPE_READY_KIT',combined,revision,

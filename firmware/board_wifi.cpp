@@ -99,9 +99,8 @@ bool wifi_start_access_point(const char* password) {
 
 void wifi_stop_access_point() {
     if(scanning){esp_wifi_scan_stop();finish_scan();}
-    if(WiFi.getMode() & WIFI_AP){
-        if(!WiFi.softAPdisconnect(true))Serial.println("WIFI_AP stop_failed softAPdisconnect");
-    }
+    // Turn the radio off directly. Arduino 2.0.14 softAPdisconnect(true) compares
+    // enableAP(false)'s bool result with ESP_OK and can report failure on success.
     if(!WiFi.mode(WIFI_OFF))Serial.println("WIFI_AP stop_failed mode_off");
     else Serial.println("WIFI_AP stopped radio_off=1");
 }

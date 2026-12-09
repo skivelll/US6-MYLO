@@ -25,24 +25,33 @@ Audio DMA drain and queue lifetimes; missing-card access in every HTTP route; AP
 
 ## Task 1 — Audio helper (prototype_audio)
 
-- [ ] Checked I2S setup and streaming, bounded worker/queue, audible moderate diagnostic tone independent of mute.
-- [ ] Normal success tone respects volume/mute. Root integrates and verifies audible result with the user.
+- [x] Checked I2S setup and streaming, bounded worker/queue, audible moderate diagnostic tone independent of mute.
+- [x] Normal success tone respects volume/mute. Root integrates and verifies audible result with the user.
 
 ## Task 2 — Wi-Fi helper (prototype_wifi)
 
-- [ ] Async bounded scan, password-protected AP, radio/client/RSSI status; no SD dependency.
-- [ ] Root integrates empty gallery page and per-route missing-card guards, scan command and monitor status.
+- [x] Async bounded scan, password-protected AP, radio/client/RSSI status; no SD dependency.
+- [x] Root integrates empty gallery page and per-route missing-card guards, scan command and monitor status.
 
 ## Task 3 — Integration and acceptance (root)
 
-- [ ] Explicit failures for capture/USB/Wi-Fi, GPIO17 event/counter logs, audio setup/results.
-- [ ] Build both firmware targets; run affected host/native UI checks and independent integration review.
-- [ ] Upload diagnostics; verify speaker, scan, phone/AP association and HTTP landing page.
-- [ ] Finish current main firmware, stable upload instructions and accurate hardware status.
+- [x] Explicit failures for capture/USB/Wi-Fi, GPIO17 event/counter logs, audio setup/results.
+- [x] Build both firmware targets; run affected host/native UI checks and independent integration review.
+- [x] Upload diagnostics; verify speaker, scan, phone/AP association and HTTP landing page.
+- [x] Finish current main firmware, stable upload instructions and accurate hardware status.
 - [ ] Commit reviewed local source and package fresh reproducible builds; preserve existing factory backup.
-- [ ] Install final main build, verify runtime and hand over with precise limitations.
+- [x] Install final main build, verify runtime and hand over with precise limitations.
 
 ## Task 4 — Independent audit (prototype_audit)
 
 - [x] Identify concrete blockers without edits/hardware access.
-- [ ] Review final integration and reconcile acceptance evidence with claims.
+- [x] Review final integration and reconcile acceptance evidence with claims.
+
+## Physical acceptance observations
+
+GPIO18 was initially HIGH, muting the MAX98357 through Q4. Schematic and LILYGO
+Voice_Speaker confirm active LOW. After correction, the user heard the240ms tone;
+I2S logged15360 PCM bytes,2048 tail bytes, error0. Scan found3 APs; phone associated
+at-31dBm, both QR steps worked, user saw the no-card HTTP page and GET was logged.
+One IO17 press/release gave counters1/1. AF remains optically unresolved/deferred.
+User resoldered battery wiring and left battery+USB connected; charging is unverified.
