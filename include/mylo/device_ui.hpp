@@ -12,6 +12,7 @@ public:
     ~DeviceUi();
     void create();
     void show(UiScreen screen);
+    void show_transfer();
     void shutter();
     void refresh();
     UiScreen screen() const { return screen_; }

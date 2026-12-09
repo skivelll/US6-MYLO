@@ -26,6 +26,8 @@ struct Effects {
     std::optional<CivilDate> date;
 };
 bool valid_date(CivilDate date);
+// Rotate RGB565 pixels 90 degrees clockwise without modifying the source.
+ImageResult rotate_clockwise(const Image& source);
 ImageResult decode_jpeg(const std::vector<std::uint8_t>& bytes, std::size_t max_pixels = 16000000);
 JpegResult encode_jpeg(const Image& image, int quality = 90);
 ImageResult apply_effects(const Image& source, const Effects& effects, int max_edge = 640);

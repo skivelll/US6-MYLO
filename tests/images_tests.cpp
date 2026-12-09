@@ -8,6 +8,29 @@ Image fixture(int width=800,int height=600) {
     return image;
 }
 int main() {
+    test("clockwise_rotation_swaps_dimensions_and_preserves_source",[]{
+        const Image source{3,2,{1,2,3,4,5,6}};
+        auto rotated=rotate_clockwise(source);CHECK(rotated);
+        CHECK(rotated.image.width==2);CHECK(rotated.image.height==3);
+        CHECK(rotated.image.pixels==std::vector<std::uint16_t>({4,1,5,2,6,3}));
+        CHECK(source.pixels==std::vector<std::uint16_t>({1,2,3,4,5,6}));
+    });
+    test("clockwise_rotation_handles_single_rows_columns_and_pixels",[]{
+        auto column=rotate_clockwise(Image{1,3,{1,2,3}});CHECK(column);
+        CHECK(column.image.width==3 && column.image.height==1);
+        CHECK(column.image.pixels==std::vector<std::uint16_t>({3,2,1}));
+        auto row=rotate_clockwise(Image{3,1,{1,2,3}});CHECK(row);
+        CHECK(row.image.width==1 && row.image.height==3);
+        CHECK(row.image.pixels==std::vector<std::uint16_t>({1,2,3}));
+        auto pixel=rotate_clockwise(Image{1,1,{0x1234}});CHECK(pixel);
+        CHECK(pixel.image.width==1 && pixel.image.height==1 && pixel.image.pixels[0]==0x1234);
+    });
+    test("clockwise_rotation_rejects_malformed_images",[]{
+        CHECK(rotate_clockwise(Image{}).error==ImageError::InvalidImage);
+        CHECK(!rotate_clockwise(Image{2,2,{1,2,3}}));
+        CHECK(!rotate_clockwise(Image{-1,1,{1}}));
+        CHECK(!rotate_clockwise(Image{8193,1,{1}}));
+    });
     test("real_jpeg_encode_decode_dimensions",[]{auto image=fixture();auto jpeg=encode_jpeg(image);CHECK(jpeg);
         CHECK(jpeg.bytes[0]==0xff);CHECK(jpeg.bytes[1]==0xd8);auto decoded=decode_jpeg(jpeg.bytes);CHECK(decoded);
         CHECK(decoded.image.width==800);CHECK(decoded.image.height==600);});

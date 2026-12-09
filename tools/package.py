@@ -7,13 +7,42 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
+def hardware_validation():
+    """Historical observations; packaging cannot certify a new firmware image."""
+    return {
+        'status': 'partial',
+        'observed_on': 'Development builds during board bring-up on 2026-12-09; not an automatic acceptance of the packaged images.',
+        'packaged_images_acceptance': 'Must be recorded separately after testing those images.',
+        'board': {'status': 'identified', 'model': 'LILYGO T-Camera Plus S3 V1.2',
+                  'sensor': 'OV5640', 'flash_bytes': 16777216, 'psram': 'approximately 8 MiB reported'},
+        'factory_backup': {'status': 'verified_local', 'scope': 'Full flash read and verified before MYLO flashing; backup not distributed in this archive.'},
+        'display': {'status': 'user_confirmed', 'clockwise_rotation_degrees': 90},
+        'touch': {'status': 'user_confirmed_basic', 'all_edges': 'pending'},
+        'camera_preview': {'status': 'user_confirmed_image_and_orientation',
+                           'additional_clockwise_rotation_degrees': 90,
+                           'last_observed_native_pixels': [320, 240],
+                           'last_observed_fitted_pixels': [90, 120]},
+        'autofocus': {'status': 'deferred_by_user', 'device_reported_completion_ms': 1075,
+                      'visual_sharpness_improved': False},
+        'io17': {'status': 'pending_physical_confirmation'},
+        'speaker': {'status': 'pending_physical_confirmation'},
+        'wifi_antenna': {'status': 'pending_physical_confirmation'},
+        'microsd_and_usb_msc': {'status': 'excluded_by_user_card_absent'},
+        'power': {'tested_source': 'USB only', 'battery': 'disconnected',
+                  'connector_polarity': 'not_verified', 'charging_current_and_charging': 'not_verified'},
+    }
+
 def package(name, files, revision, note):
     destination=ROOT/'build/releases'/f'{name}_{revision[:8]}.zip'
     destination.parent.mkdir(parents=True,exist_ok=True)
-    manifest={'source_commit':revision,'corresponding_source':f'https://github.com/skivelll/US6-MYLO/tree/{revision}',
-              'hardware_tested':False,'note':note,'files':{}}
+    manifest={'manifest_version':2,'source_commit':revision,
+              'corresponding_source':f'https://github.com/skivelll/US6-MYLO/tree/{revision}',
+              'corresponding_source_archive':'SOURCE.zip',
+              'release_stage':'hardware_prototype','hardware_validation':hardware_validation(),
+              'artifact_validation':'Packaging checks file presence and SHA256; it does not run builds or hardware acceptance.',
+              'note':note,'files':{}}
     generated={}
-    if name in ('MYLO_SIMULATOR_WINDOWS','US6_MYLO_READY_KIT'):
+    if name in ('MYLO_SIMULATOR_WINDOWS','US6_MYLO_PROTOTYPE_READY_KIT'):
         generated['START_MYLO.cmd']=b'@echo off\r\ncd /d "%~dp0"\r\nmylo_simulator.exe "%~dp0card" "%~1"\r\nif errorlevel 1 pause\r\n'
         generated['PREVIEW_DESIGN.cmd']=b'@echo off\r\ncd /d "%~dp0"\r\nmylo_simulator.exe --identity-preview\r\nif errorlevel 1 pause\r\n'
     for label,path in files.items():
@@ -32,8 +61,12 @@ def main():
     if subprocess.check_output(['git','status','--porcelain'],cwd=ROOT,text=True).strip():
         raise SystemExit('Commit reviewed source changes before packaging.')
     revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+    source_archive=ROOT/'build'/f'SOURCE_{revision[:8]}.zip'
+    source_archive.parent.mkdir(parents=True,exist_ok=True)
+    subprocess.run(['git','archive','--format=zip','--output',str(source_archive),'HEAD'],cwd=ROOT,check=True)
     common={'LICENSE':ROOT/'LICENSE','NOTICE.md':ROOT/'NOTICE.md',
-            'QR-generator-LICENSE.txt':ROOT/'third_party/QR-generator-LICENSE.txt'}
+            'QR-generator-LICENSE.txt':ROOT/'third_party/QR-generator-LICENSE.txt',
+            'SOURCE.zip':source_archive}
     simulator={**common,'mylo_simulator.exe':ROOT/'build/mylo_simulator.exe',
                'SDL2.dll':ROOT/'build/SDL2.dll','README.md':ROOT/'README.md',
                'UI_DESIGN.md':ROOT/'docs/UI_DESIGN.md','STATUS.md':ROOT/'docs/STATUS.md',
@@ -44,6 +77,8 @@ def main():
     package('MYLO_SIMULATOR_WINDOWS',simulator,revision,
             'Windows simulator; generated scene if source omitted. START_MYLO.cmd creates a private card folder. No real camera or USB MSC on PC.')
     firmware={**common,'FIRST_BOOT.md':ROOT/'docs/FIRST_BOOT.md','HARDWARE.md':ROOT/'docs/HARDWARE.md',
+              'STATUS.md':ROOT/'docs/STATUS.md','AUDIO.md':ROOT/'docs/AUDIO.md',
+              'WIFI.md':ROOT/'docs/WIFI.md',
               'platformio.ini':ROOT/'platformio.ini','LILYGO-LICENSE.txt':ROOT/'firmware/LICENSE-LILYGO.txt'}
     for target in ('mylo','diagnostics'):
         for name in ('bootloader.bin','partitions.bin','firmware.bin'):
@@ -53,11 +88,11 @@ def main():
                       '3270font-LICENSE.txt':ROOT/'assets/fonts/LICENSE.txt',
                       '3270font-COPYRIGHT.txt':ROOT/'assets/fonts/COPYRIGHT.txt'}.items():
         firmware[name]=path
-    package('MYLO_ESP32S3_PREHARDWARE',firmware,revision,
-            'Compiled for LILYGO T-Camera Plus S3 V1.2 OV5640 AF; not hardware-tested. Prefer PlatformIO upload from corresponding source; see FIRST_BOOT.md.')
+    package('MYLO_ESP32S3_PROTOTYPE',firmware,revision,
+            'Hardware prototype for LILYGO T-Camera Plus S3 V1.2 / OV5640. Partial development-build validation is recorded separately from acceptance of these images. See STATUS.md and FIRST_BOOT.md; USB-only bring-up, SD absent and visual AF quality deferred.')
     combined=dict(simulator)
     combined.update({'firmware/'+name:path for name,path in firmware.items()})
-    package('US6_MYLO_READY_KIT',combined,revision,
-            'Complete pink-design simulator with real host backend, design preview, firmware builds and first-boot instructions. Main launcher is START_MYLO.cmd. Hardware untested.')
+    package('US6_MYLO_PROTOTYPE_READY_KIT',combined,revision,
+            'Pink-design simulator with real host backend, design preview, prototype firmware and first-boot instructions. Main launcher is START_MYLO.cmd. Hardware validation is partial; review hardware_validation and STATUS.md for exclusions and deferred work.')
 
 if __name__=='__main__':main()

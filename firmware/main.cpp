@@ -19,6 +19,9 @@
 #include <ctime>
 #include <sys/time.h>
 #include "board_pins.h"
+#include "display_orientation.h"
+#include "board_audio.h"
+#include "board_wifi.h"
 #include "af/ESP32_OV5640_AF.h"
 #include "mylo/capture.hpp"
 #include "mylo/device_ui.hpp"
@@ -31,7 +34,8 @@
 
 using namespace mylo;
 Arduino_DataBus* display_bus = new Arduino_HWSPI(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI, -1);
-Arduino_GFX* display = new Arduino_ST7789(display_bus, LCD_RST, 0, true, 240, 240);
+Arduino_GFX* display = new Arduino_ST7789(display_bus, LCD_RST, board::display_rotation, true,
+                                        board::display_edge, board::display_edge);
 SemaphoreHandle_t bus_mutex;
 struct BusLock { BusLock(){ xSemaphoreTake(bus_mutex, portMAX_DELAY); } ~BusLock(){xSemaphoreGive(bus_mutex);} };
 class DeviceSD : public fs::SDFS {
@@ -57,9 +61,18 @@ CaptureController capture_controller;
 FocusGate focus_gate;
 std::string message = "Запуск";
 std::uint32_t last_tick = 0;
+std::uint32_t button_presses=0,button_releases=0;
 bool clock_set = false;
 bool date_needs_setting = false;
 static Image decoded;
+#if MYLO_DIAGNOSTICS
+bool diagnostic_focus_active=false, diagnostic_focus_saw_busy=false;
+std::uint32_t diagnostic_focus_started=0, diagnostic_focus_polled=0;
+int diagnostic_focus_before=-1, diagnostic_focus_last=-1;
+unsigned diagnostic_frame_width=0, diagnostic_frame_height=0;
+unsigned diagnostic_preview_width=0, diagnostic_preview_height=0;
+std::size_t diagnostic_jpeg_bytes=0;
+#endif
 static int jpeg_callback(JPEGDRAW* draw) {
     if (!draw || !draw->pPixels) return 0;
     for (int y = 0; y < draw->iHeight; ++y)
@@ -134,20 +147,64 @@ bool camera_begin() {
     auto* sensor=esp_camera_sensor_get();
     if(!sensor || sensor->id.PID!=OV5640_PID) {esp_camera_deinit();return false;}
     sensor->set_vflip(sensor,1); sensor->set_hmirror(sensor,0);
+    // As in LILYGO's AF example, initialize focus after preview timing is configured.
+    if(sensor->set_framesize(sensor,FRAMESIZE_QVGA)!=0){esp_camera_deinit();return false;}
     autofocus_ok=autofocus.start(sensor) && autofocus.focusInit()==0;
-    sensor->set_framesize(sensor,FRAMESIZE_QVGA);
     return true;
 }
+#if MYLO_DIAGNOSTICS
+int diagnostic_af_status() {
+    auto* sensor=camera_ok?esp_camera_sensor_get():nullptr;
+    return sensor?sensor->get_reg(sensor,OV5640_CMD_FW_STATUS,0xff):-1;
+}
+void diagnostic_af_registers() {
+    auto* sensor=camera_ok?esp_camera_sensor_get():nullptr;
+    if(!sensor)return;
+    Serial.printf("AF_REGS reset=0x%02x reset2=0x%02x clock=0x%02x clock2=0x%02x cmd=0x%02x ack=0x%02x init_after_preview=1\n",
+        sensor->get_reg(sensor,0x3000,0xff),sensor->get_reg(sensor,0x3001,0xff),
+        sensor->get_reg(sensor,0x3004,0xff),sensor->get_reg(sensor,0x3005,0xff),
+        sensor->get_reg(sensor,OV5640_CMD_MAIN,0xff),sensor->get_reg(sensor,OV5640_CMD_ACK,0xff));
+}
+void diagnostic_focus_start() {
+    if(!camera_ok || !autofocus_ok || diagnostic_focus_active ||
+       transfer_mode!=Transfer::None || capture_controller.state()!=CaptureState::Preview){
+        Serial.println("AF_PROBE rejected camera/AF unavailable or busy");return;
+    }
+    diagnostic_focus_before=diagnostic_af_status();
+    if(diagnostic_focus_before<0){Serial.println("AF_PROBE read_error before command");return;}
+    const auto result=autofocus.Focus_Test();
+    Serial.printf("AF_PROBE start before=0x%02x command_rc=%u no_sd_required=1\n",diagnostic_focus_before,result);
+    diagnostic_af_registers();
+    if(result!=0){Serial.println("AF_PROBE command_failed");return;}
+    diagnostic_focus_active=true;diagnostic_focus_saw_busy=false;
+    diagnostic_focus_last=-1;diagnostic_focus_started=millis();diagnostic_focus_polled=diagnostic_focus_started;
+    message="Проверка фокуса";
+}
+void diagnostic_focus_tick(std::uint32_t now) {
+    if(!diagnostic_focus_active || std::uint32_t(now-diagnostic_focus_polled)<25)return;
+    diagnostic_focus_polled=now;
+    const int state=diagnostic_af_status();
+    const auto elapsed=std::uint32_t(now-diagnostic_focus_started);
+    if(state!=diagnostic_focus_last){Serial.printf("AF_PROBE status=0x%02x elapsed_ms=%lu\n",state,(unsigned long)elapsed);diagnostic_focus_last=state;}
+    if(state==FW_STATUS_S_FOCUSING)diagnostic_focus_saw_busy=true;
+    if(state<0){Serial.println("AF_PROBE read_error");diagnostic_focus_active=false;message="Ошибка чтения фокуса";}
+    else if(state==FW_STATUS_S_FOCUSED && elapsed>=50 &&
+            (diagnostic_focus_saw_busy || diagnostic_focus_before!=FW_STATUS_S_FOCUSED)){
+        Serial.printf("AF_PROBE completed status=0x10 busy_seen=%d elapsed_ms=%lu\n",diagnostic_focus_saw_busy,(unsigned long)elapsed);
+        diagnostic_focus_active=false;message="Фокус завершён: проверьте резкость";
+    }else if(elapsed>=6000){
+        Serial.printf("AF_PROBE timeout status=0x%02x busy_seen=%d elapsed_ms=%lu\n",state,diagnostic_focus_saw_busy,(unsigned long)elapsed);
+        diagnostic_af_registers();
+        diagnostic_focus_active=false;message="Фокус не подтверждён";
+    }
+}
+#endif
 void release_frame() {
     if(held_frame) {esp_camera_fb_return(held_frame);held_frame=nullptr;}
     if(camera_ok) esp_camera_sensor_get()->set_framesize(esp_camera_sensor_get(),FRAMESIZE_QVGA);
 }
 void success_tone(const Settings& settings) {
-    if(settings.muted || !settings.volume) return;
-    std::int16_t samples[256];
-    for(int i=0;i<256;++i) samples[i]=(i/8%2?1:-1)*int(settings.volume)*20;
-    size_t count; i2s_write(I2S_NUM_1,samples,sizeof(samples),&count,20/portTICK_PERIOD_MS);
-    i2s_zero_dma_buffer(I2S_NUM_1);
+    (void)board::audio_play_success(settings.volume,settings.muted);
 }
 class BoardBackend : public UiBackend {
     Settings value_;
@@ -160,10 +217,17 @@ public:
         const auto candidate=normalize_settings(s); Preferences prefs;
         if(!prefs.begin("mylo",false)) return false;
         auto encoded=encode_settings(candidate);bool ok=prefs.putString("settings",encoded.c_str())==encoded.size();prefs.end();
-        if(ok){value_=candidate;ledcWrite(2,value_.brightness*255/100);}return ok;
+        if(ok){const bool sound_changed=value_.volume!=candidate.volume || value_.muted!=candidate.muted;
+            value_=candidate;ledcWrite(2,value_.brightness*255/100);
+            if(sound_changed)success_tone(value_);}return ok;
     }
     void capture() override {
-        if(transfer_mode!=Transfer::None || !camera_ok || !sd_ok) {message="Камера/SD недоступна";return;}
+#if MYLO_DIAGNOSTICS
+        if(diagnostic_focus_active){message="Идёт проверка фокуса";return;}
+#endif
+        if(transfer_mode!=Transfer::None){message="Сначала завершите передачу";return;}
+        if(!camera_ok){message="Камера недоступна";return;}
+        if(!sd_ok){message="Нет карты SD: снимок не сохранён";return;}
         if(capture_controller.state()==CaptureState::Error || capture_controller.state()==CaptureState::FocusFailed) capture_controller.cancel();
         capture_controller.press();capture_controller.release();
     }
@@ -197,12 +261,22 @@ public:
         if(!id){
             if(!camera_ok||transfer_mode!=Transfer::None||capture_controller.state()!=CaptureState::Preview)return {};
             auto* frame=esp_camera_fb_get();if(!frame)return {};
+#if MYLO_DIAGNOSTICS
+            diagnostic_frame_width=frame->width;diagnostic_frame_height=frame->height;diagnostic_jpeg_bytes=frame->len;
+#endif
             image=decode_small(frame->buf,frame->len);esp_camera_fb_return(frame);
+            auto rotated=rotate_clockwise(image);
+            if(!rotated){message="Не удалось повернуть кадр";return {};}
+            image=std::move(rotated.image);
         }else image=read_image(id);
         Effects effects;effects.filter=s.filter;effects.shakal=static_cast<Shakal>(s.shakal);effects.date_stamp=s.date_stamp;
         time_t now=time(nullptr);if(clock_set){auto* t=localtime(&now);effects.date=CivilDate{1900+t->tm_year,1+t->tm_mon,t->tm_mday};}
         auto filtered=apply_effects(image,effects);if(!filtered){message="Не удалось обработать";return {};}
-        return fit_frame(std::move(filtered.image));
+        auto fitted=fit_frame(std::move(filtered.image));
+#if MYLO_DIAGNOSTICS
+        if(!id){diagnostic_preview_width=fitted.width;diagnostic_preview_height=fitted.height;}
+#endif
+        return fitted;
     }
     bool save_copy(std::uint32_t id,const Settings& s) override {
         if(!id || transfer_mode!=Transfer::None)return false;
@@ -240,20 +314,22 @@ public:
 DeviceUi device_ui(backend);
 
 bool BoardBackend::start_transfer(bool usb) {
-    if(!sd_ok || transfer_mode!=Transfer::None)return false;
+    if(transfer_mode!=Transfer::None){message="Передача уже запущена";return false;}
+    if(board::wifi_scan_active()){message="Дождитесь проверки Wi-Fi";return false;}
+    if(usb && !sd_ok){message="USB недоступен: нет карты SD";return false;}
     capture_controller.cancel();release_frame();
     if(usb) {
-        if(!usb_sector_count)return false;
-        BusLock lock;if(!card.detach_fat())return false;
+        if(!usb_sector_count){message="USB: карта не готова";return false;}
+        BusLock lock;if(!card.detach_fat()){message="USB: не удалось отключить карту";return false;}
         host_ejected=false;transfer_mode=Transfer::Usb;msc.mediaPresent(true);
         message="USB: извлеките диск на ПК";return true;
     }
     char password[13];for(int i=0;i<12;++i)password[i]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[esp_random()%32];password[12]=0;
-    WiFi.mode(WIFI_AP);if(!WiFi.softAP("US6-MYLO",password))return false;
+    if(!board::wifi_start_access_point(password)){message="Не удалось включить Wi-Fi";return false;}
     transfer_mode=Transfer::Wifi;
     wifi_payload_=std::string("WIFI:T:WPA;S:US6-MYLO;P:")+password+";;";
     gallery_url_=std::string("http://")+WiFi.softAPIP().toString().c_str()+"/";
-    message="Сканируйте QR на экране";
+    message=sd_ok?"Сканируйте QR на экране":"Wi-Fi готов / нет карты SD";
     server.begin();return true;
 }
 void BoardBackend::stop_transfer() {
@@ -262,24 +338,29 @@ void BoardBackend::stop_transfer() {
         msc.mediaPresent(false);delay(100);ESP.restart();
     }
     wifi_payload_.clear();gallery_url_.clear();
-    server.stop();WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);transfer_mode=Transfer::None;message="Передача завершена";
+    server.stop();board::wifi_stop_access_point();transfer_mode=Transfer::None;message="Передача завершена";
 }
 void setup_web() {
     server.on("/",HTTP_GET,[]{
         if(transfer_mode!=Transfer::Wifi){server.send(409);return;}
-        String html="<!doctype html><meta charset=utf-8><title>US6:MYLO</title><h1>US6:MYLO</h1>";
+        Serial.printf("HTTP GET / sd=%d peer=%s\n",sd_ok,server.client().remoteIP().toString().c_str());
+        String html="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>US6:MYLO</title><h1>US6:MYLO</h1>";
+        if(!sd_ok){html+="<p>Соединение с камерой работает.</p><p>Карта памяти не установлена. Для сохранения и передачи фотографий установите microSD.</p>";server.send(200,"text/html; charset=utf-8",html);return;}
         BusLock lock;File dir=card.open("/DCIM/100MYLO");
+        if(!dir || !dir.isDirectory()){server.send(503,"text/plain; charset=utf-8","Не удалось прочитать карту");return;}
         int shown=0;std::uint32_t before=1000000;
         if(server.hasArg("before")){String arg=server.arg("before");for(auto c:arg)if(c<'0'||c>'9'){server.send(400);return;}before=arg.toInt();}
         std::uint32_t cursor=before;
         while(shown<20){std::uint32_t best=0;dir.rewindDirectory();
             for(File f=dir.openNextFile();f;f=dir.openNextFile()){String name=f.name();auto id=parse_number(name);if(!f.isDirectory()&&name.substring(name.lastIndexOf('/')+1).length()==15&&name.endsWith(".JPG")&&id<cursor&&id>best)best=id;}
             if(!best)break;html+="<p><img width='120' src='/photo?id="+String(best)+"'><br><a href='/photo?id="+String(best)+"'>Фото "+String(best)+"</a> <a href='/copies?id="+String(best)+"'>Обработанные копии</a></p>";cursor=best;++shown;}
+        if(!shown)html+="<p>Снимков пока нет.</p>";
         if(shown==20)html+="<a href='/?before="+String(cursor)+"'>Дальше</a>";
         server.send(200,"text/html; charset=utf-8",html);
     });
     server.on("/photo",HTTP_GET,[]{
         if(transfer_mode!=Transfer::Wifi){server.send(409);return;}
+        if(!sd_ok){server.send(503,"text/plain; charset=utf-8","Нет карты SD");return;}
         String id=server.arg("id");if(id.isEmpty()||id.length()>6){server.send(400);return;}
         for(auto c:id)if(c<'0'||c>'9'){server.send(400);return;}
         auto number=id.toInt();if(number<1||number>999999){server.send(400);return;}
@@ -288,12 +369,14 @@ void setup_web() {
     });
     server.on("/file",HTTP_GET,[]{
         if(transfer_mode!=Transfer::Wifi){server.send(409);return;}
+        if(!sd_ok){server.send(503,"text/plain; charset=utf-8","Нет карты SD");return;}
         String name=server.arg("name");if(!parse_photo_filename(name.c_str())){server.send(400);return;}
         BusLock lock;File file=card.open("/DCIM/100MYLO/"+name);if(!file){server.send(404);return;}
         server.sendHeader("Content-Disposition","attachment; filename="+name);server.streamFile(file,"image/jpeg");file.close();
     });
     server.on("/copies",HTTP_GET,[]{
         if(transfer_mode!=Transfer::Wifi){server.send(409);return;}
+        if(!sd_ok){server.send(503,"text/plain; charset=utf-8","Нет карты SD");return;}
         String id=server.arg("id"),after=server.arg("after");
         if(id.isEmpty()||id.length()>6||after.length()>4){server.send(400);return;}
         for(auto c:id)if(c<'0'||c>'9'){server.send(400);return;}
@@ -301,6 +384,7 @@ void setup_web() {
         uint32_t original=id.toInt();if(!original||original>999999){server.send(400);return;}
         uint16_t cursor=after.toInt();String html="<!doctype html><meta charset=utf-8><h1>Копии</h1>";int shown=0;
         BusLock lock;File dir=card.open("/DCIM/100MYLO");
+        if(!dir || !dir.isDirectory()){server.send(503,"text/plain; charset=utf-8","Не удалось прочитать карту");return;}
         while(shown<20){uint16_t best=10000;dir.rewindDirectory();
             for(File file=dir.openNextFile();file;file=dir.openNextFile()){
                 String name=file.name();name=name.substring(name.lastIndexOf('/')+1);auto ref=parse_photo_filename(name.c_str());
@@ -322,12 +406,7 @@ void setup() {
     {BusLock lock;display->begin();display->fillScreen(BLACK);sd_ok=card.begin(SD_CS,SPI,4000000);if(sd_ok){card.mkdir("/DCIM");card.mkdir("/DCIM/100MYLO");}}
     camera_ok=psramFound()&&camera_begin();backend.begin();
     ledcWrite(2,backend.settings().brightness*255/100);
-    i2s_config_t audio{};audio.mode=(i2s_mode_t)(I2S_MODE_MASTER|I2S_MODE_TX);audio.sample_rate=16000;audio.bits_per_sample=I2S_BITS_PER_SAMPLE_16BIT;
-    audio.channel_format=I2S_CHANNEL_FMT_ONLY_LEFT;audio.communication_format=I2S_COMM_FORMAT_STAND_I2S;audio.dma_buf_count=2;audio.dma_buf_len=256;
-    i2s_driver_install(I2S_NUM_1,&audio,0,nullptr);i2s_pin_config_t audio_pins{};
-    audio_pins.mck_io_num=I2S_PIN_NO_CHANGE;audio_pins.bck_io_num=MAX98357A_BCLK;audio_pins.ws_io_num=MAX98357A_LRCLK;audio_pins.data_out_num=MAX98357A_DATA;audio_pins.data_in_num=I2S_PIN_NO_CHANGE;
-    i2s_set_pin(I2S_NUM_1,&audio_pins);
-    pinMode(MP34DT05TR_MAX98357_EN,OUTPUT);digitalWrite(MP34DT05TR_MAX98357_EN,HIGH);
+    board::audio_begin();
     msc.vendorID("US6");msc.productID("MYLO SD");msc.productRevision("0.1");
     msc.onRead([](uint32_t lba,uint32_t offset,void*buffer,uint32_t length)->int32_t{
         if(transfer_mode!=Transfer::Usb||offset||length%512||lba>=usb_sector_count||length/512>usb_sector_count-lba)return -1;BusLock lock;
@@ -344,31 +423,68 @@ void setup() {
     input.read_cb=[](lv_indev_drv_t*,lv_indev_data_t*data){data->state=LV_INDEV_STATE_RELEASED;Wire.beginTransmission(0x15);Wire.write(0x02);
         if(Wire.endTransmission(false)!=0||Wire.requestFrom(0x15,5)!=5)return;
         uint8_t touches=Wire.read(),xh=Wire.read(),xl=Wire.read(),yh=Wire.read(),yl=Wire.read();
-        if(touches){data->point.x=((xh&15)<<8)|xl;data->point.y=((yh&15)<<8)|yl;if(data->point.x<240&&data->point.y<240)data->state=LV_INDEV_STATE_PRESSED;}};lv_indev_drv_register(&input);
+        const int raw_x=((xh&15)<<8)|xl, raw_y=((yh&15)<<8)|yl;
+        board::DisplayPoint point{};
+        const bool pressed=touches && board::touch_to_display(raw_x,raw_y,point);
+        if(pressed){data->point.x=point.x;data->point.y=point.y;data->state=LV_INDEV_STATE_PRESSED;}
+#if MYLO_DIAGNOSTICS
+        static bool was_pressed=false;
+        if(pressed!=was_pressed){
+            if(pressed)Serial.printf("TOUCH down raw=%d,%d screen=%d,%d rotation=%u\n",raw_x,raw_y,point.x,point.y,board::display_rotation);
+            else Serial.println("TOUCH up");
+            was_pressed=pressed;
+        }
+#endif
+    };lv_indev_drv_register(&input);
     message=camera_ok?(sd_ok?"Готово / батарея: нет данных":"Нет карты SD"):"OV5640 не найдена";
     if(date_needs_setting)message+=" / задайте дату для штампа";
     device_ui.create();last_tick=millis();
-    Serial.printf("MYLO V1.2 diagnostic=%d PSRAM=%u camera=%d AF=%d SD=%d\n",bool(MYLO_DIAGNOSTICS),ESP.getPsramSize(),camera_ok,autofocus_ok,sd_ok);
+    Serial.printf("MYLO V1.2 diagnostic=%d PSRAM=%u camera=%d AF=%d SD=%d rotation=%u camera_preview_rotation=90\n",bool(MYLO_DIAGNOSTICS),ESP.getPsramSize(),camera_ok,autofocus_ok,sd_ok,board::display_rotation);
 }
 void loop() {
     uint32_t now=millis(),elapsed=now-last_tick;last_tick=now;lv_tick_inc(elapsed);capture_controller.tick(elapsed);
     static bool raw=true,stable=true;static uint32_t changed=0;
     bool pressed=digitalRead(KEY1);if(pressed!=raw){raw=pressed;changed=now;}
-    if(now-changed>=35&&stable!=raw){stable=raw;if(!stable)device_ui.shutter();}
+    if(now-changed>=35&&stable!=raw){stable=raw;
+        if(!stable){++button_presses;Serial.printf("IO17 down presses=%lu\n",(unsigned long)button_presses);device_ui.shutter();}
+        else{++button_releases;Serial.printf("IO17 up releases=%lu\n",(unsigned long)button_releases);}}
+    board::wifi_scan_tick();
     if(transfer_mode==Transfer::Wifi)server.handleClient();
-    if(MYLO_DIAGNOSTICS && Serial.available()) {
-        switch(Serial.read()) {
-        case 'i':Serial.printf("PSRAM=%u free=%u camera=%d AF=%d SD=%d state=%d\n",ESP.getPsramSize(),ESP.getFreePsram(),camera_ok,autofocus_ok,sd_ok,int(capture_controller.state()));break;
+    if(Serial.available()) {
+        const int input=Serial.read();
+        if(MYLO_DIAGNOSTICS || input=='i'){
+        switch(input) {
+        case 'i':{
+            Serial.printf("PSRAM=%u free=%u camera=%d AF=%d SD=%d state=%d rotation=%u camera_preview_rotation=90\n",ESP.getPsramSize(),ESP.getFreePsram(),camera_ok,autofocus_ok,sd_ok,int(capture_controller.state()),board::display_rotation);
+            Serial.printf("BOARD diagnostic=%d IO17_presses=%lu IO17_releases=%lu audio_ready=%d audio_busy=%d audio_error=%d\n",bool(MYLO_DIAGNOSTICS),(unsigned long)button_presses,(unsigned long)button_releases,board::audio_ready(),board::audio_busy(),board::audio_last_error());
+            board::wifi_log_status();
+#if MYLO_DIAGNOSTICS
+            const auto settings=backend.settings();
+            Serial.printf("PREVIEW native=%ux%u jpeg_bytes=%u fitted=%ux%u filter=%d shakal=%u date=%d af_status=0x%02x probe_active=%d\n",diagnostic_frame_width,diagnostic_frame_height,unsigned(diagnostic_jpeg_bytes),diagnostic_preview_width,diagnostic_preview_height,int(settings.filter),settings.shakal,settings.date_stamp,diagnostic_af_status(),diagnostic_focus_active);
+            diagnostic_af_registers();
+#endif
+            break;}
+#if MYLO_DIAGNOSTICS
+        case 'a':diagnostic_focus_start();break;
+#endif
         case 'c':backend.capture();break;
         case 'f':backend.capture_unfocused();break;
-        case 't':success_tone(backend.settings());break;
+        case 't':message=board::audio_play_diagnostic()?"Проверка динамика":"Динамик недоступен";break;
         case 'r':digitalWrite(AP1511B_FBC,!digitalRead(AP1511B_FBC));break;
-        case 'w':backend.start_transfer(false);break;
-        case 'u':backend.start_transfer(true);break;
-        case 'x':backend.stop_transfer();break;
+        case 'n':
+            if(transfer_mode!=Transfer::None){Serial.println("WIFI_SCAN rejected transfer_active");message="Сначала завершите передачу";}
+            else message=board::wifi_begin_scan()?"Проверяем Wi-Fi":"Проверка Wi-Fi не запущена";
+            break;
+        case 'w':backend.start_transfer(false);device_ui.show_transfer();break;
+        case 'u':backend.start_transfer(true);device_ui.show_transfer();break;
+        case 'x':backend.stop_transfer();if(!backend.transfer_active())device_ui.show(UiScreen::Viewfinder);break;
         }
         Serial.println(message.c_str());
+        }else Serial.println("Only read-only status i is enabled in main firmware");
     }
+#if MYLO_DIAGNOSTICS
+    diagnostic_focus_tick(millis());
+#endif
     if(capture_controller.state()==CaptureState::Focusing && autofocus_ok){auto state=autofocus.getFWStatus();
         if(focus_gate.result(capture_controller.operation(),now,state==FW_STATUS_S_FOCUSING,state==FW_STATUS_S_FOCUSED))capture_controller.focus_result(capture_controller.operation(),true);
     }else focus_gate.reset();
@@ -377,7 +493,7 @@ void loop() {
         case CommandKind::Capture:{message="Съёмка";auto*s=esp_camera_sensor_get();bool configured=s->set_framesize(s,FRAMESIZE_QSXGA)==0;
             if(configured){for(int i=0;i<2;++i){auto*f=esp_camera_fb_get();if(f)esp_camera_fb_return(f);}held_frame=esp_camera_fb_get();}
             bool ok=configured&&held_frame&&held_frame->format==PIXFORMAT_JPEG&&held_frame->width==resolution[FRAMESIZE_QSXGA].width&&held_frame->height==resolution[FRAMESIZE_QSXGA].height;
-            if(!ok)release_frame();capture_controller.capture_result(command.operation,ok);break;}
+            if(!ok){release_frame();message="Ошибка захвата";}capture_controller.capture_result(command.operation,ok);break;}
         case CommandKind::Save:{uint32_t highest=0;{BusLock lock;File dir=card.open("/DCIM/100MYLO");for(File f=dir.openNextFile();f;f=dir.openNextFile())highest=std::max(highest,parse_number(f.name()));}
             bool ok=held_frame&&highest<999999&&save_bytes(photo_path(highest+1),held_frame->buf,held_frame->len);release_frame();capture_controller.save_result(command.operation,ok);message=ok?"Сохранено":"Ошибка записи";
             const auto effects=backend.settings();if(ok&&(effects.filter!=FilterId::Clean||effects.shakal||effects.date_stamp)) {

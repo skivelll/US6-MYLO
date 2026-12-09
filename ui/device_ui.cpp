@@ -139,6 +139,7 @@ void DeviceUi::refresh() {
         if(!live.pixels.empty()) { frame(std::move(live),28,failed?80:126); if(image_) lv_obj_move_background(image_); }
     }
 }
+void DeviceUi::show_transfer() { qr_network_=!backend_.wifi_qr_payload().empty();show(UiScreen::Transfer); }
 void DeviceUi::shutter() { if(screen_==UiScreen::Transfer || backend_.capture_busy()) return; if(screen_!=UiScreen::Viewfinder) { selected_=0; show(UiScreen::Viewfinder); return; } backend_.capture(); refresh(); }
 void DeviceUi::action(const std::string& id) {
     if(id=="unfocused") { backend_.capture_unfocused(); refresh(); }
@@ -155,7 +156,7 @@ void DeviceUi::action(const std::string& id) {
     else if(id=="keep") show(UiScreen::Photo);
     else if(id=="confirm_delete") { if(backend_.remove_photo(selected_)) { before_=1000000; show(UiScreen::Gallery); } else bounded_message(root_,backend_.status().c_str(),130,32); }
     else if(id=="transfer") show(UiScreen::Transfer);
-    else if(id=="wifi"||id=="usb") { bool started; { BusyOverlay waiting(root_,id=="usb"?"Подключаем USB":"Включаем Wi-Fi"); started=backend_.start_transfer(id=="usb"); } if(started) qr_network_=!backend_.wifi_qr_payload().empty(); show(UiScreen::Transfer); }
+    else if(id=="wifi"||id=="usb") { bool started; { BusyOverlay waiting(root_,id=="usb"?"Подключаем USB":"Включаем Wi-Fi"); started=backend_.start_transfer(id=="usb"); } if(started)show_transfer();else show(UiScreen::Transfer); }
     else if(id=="qr_toggle") { qr_network_=!qr_network_; show(UiScreen::Transfer); }
     else if(id=="stop_transfer") { backend_.stop_transfer(); show(backend_.transfer_active()?UiScreen::Transfer:UiScreen::Settings); }
     else if(id=="clock") show(UiScreen::Clock);

@@ -15,6 +15,7 @@ SOURCES = {
     "settings": ["src/settings.cpp"],
     "transfer": ["src/transfer.cpp"],
     "focus_gate": [],
+    "display_orientation": [],
     "images": ["src/images.cpp", "src/filters.cpp"],
     "gallery": ["src/gallery.cpp", "src/images.cpp", "src/filters.cpp", "src/photo_store.cpp"],
     "http": ["simulator/http_server.cpp", "src/gallery.cpp", "src/images.cpp", "src/filters.cpp", "src/transfer.cpp"],
