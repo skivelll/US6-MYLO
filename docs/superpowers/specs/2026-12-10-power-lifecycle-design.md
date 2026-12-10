@@ -74,7 +74,9 @@ The earlier monitored-standby-first proposal is superseded for this task.
 - Finish filesystem work; stop camera/XCLK and set GPIO4 PWDN HIGH; set BL46
   LOW and call ST7789 displayOff; stop audio safely and set shared EN18 HIGH;
   stop radios. Keep IR-cut16 stableLOW, touch in a recoverable state and PMU
-  polling active. Reinitialize the affected peripherals on wake.
+  hold rechecked immediately before entry. PMU polling stops during deep sleep
+  and resumes after app startup; do not claim continuous supervision asleep.
+  Reinitialize the affected peripherals on wake.
 - Deep sleep is implemented with RTC GPIO0 wake and release guards. Real
   standby current, touch recovery after wake and PMU behavior on new USB
   insertion while asleep are separate hardware acceptance observations.
@@ -124,5 +126,7 @@ uploaded with flash hash verification. Final imagee0f69d96...passed120hosttests
 andbothPIOtargets. User confirmed dark screen after hold and workingUI/touch
 afterBOOTwake. Serial confirmedreset8/DEEPSLEEP,wakeup2/EXT0,sequence1,
 ext0_wakeup1,camera1,freshADC,hold1,fault00. This test hadUSB+pack attached.
-A standalone battery-only cycle was then requested and remains pending.
+A standalone battery-only cycle was then repeated: user confirmed operation
+afterwake and displayed3840mV/~55%. This is user observation, not an additional
+Serial reset/wake-reason measurement or a standby-current/capacity test.
 No new PMU setting, sleep-current measurement or case modification was performed.

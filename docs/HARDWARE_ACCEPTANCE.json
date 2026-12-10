@@ -14,7 +14,7 @@
     "audio_error": 0,
     "wifi_mode_after_test": 0,
     "latest_change": "BOOT GPIO0 verified; hold2s/release deep sleep, GPIO0EXT0 wake; peripheral quiesce and retained clock flags",
-    "latest_validation": "Flash hash verified; GPIO0 probe confirmed; BOOT hold slept and press woke; Serial DEEPSLEEP/EXT0 sequence1 camera1 freshADC hold1 currentfault00 audio_error0; user UI/touch confirmed; battery-only cycle pending",
+    "latest_validation": "Flash hash verified; GPIO0 probe confirmed; BOOT hold slept and press woke; Serial DEEPSLEEP/EXT0 sequence1 camera1 freshADC hold1 currentfault00 audio_error0; user UI/touch confirmed; battery-only cycle confirmed by user,3840mV/~55%",
     "boot_id": "20702798"
   },
   "prepared_main": {
@@ -23,7 +23,7 @@
     "bytes": 1438992,
     "installed": true,
     "changes_after_installed_image": "none; current installed image matches",
-    "validation": "120 host tests, existing LVGL UI regression, both PIO targets passed; reviewed and uploaded; sleep observed, wake pending"
+    "validation": "120 host tests, existing LVGL UI regression, both PIO targets passed; reviewed and uploaded; USB+pack DEEPSLEEP/EXT0 and UI/touch verified; battery-only cycle confirmed by user"
   },
   "validation": {
     "host_tests_passed": 120,
@@ -173,7 +173,7 @@
         "short_functional_check_complete": true,
         "numeric_battery_temperature_measured": false
       },
-      "next_step": "battery-only BOOT cycle and standby-current measurement; no further battery-info request; charging remains inhibited"
+      "next_step": "measure whole-board deep-sleep current and develop controlled charging; no further battery-info request; charging remains inhibited"
     },
     "boot_sleep": {
       "green_button_GPIO0_verified": true,
@@ -213,7 +213,18 @@
         "audio_error": 0,
         "user_UI_touch_confirmed": true
       },
-      "battery_only_cycle": "requested; awaiting user observation"
+      "battery_only_cycle": "passed per user observation: working after BOOT cycle,3840mV/~55%",
+      "battery_only_evidence": {
+        "date": "2026-12-10",
+        "evidence": "user report after instructed battery-only BOOT sleep/wake cycle",
+        "USB_connected": false,
+        "battery_connected": true,
+        "user_reported_operation_ok": true,
+        "displayed_battery_mV": 3840,
+        "displayed_approximate_percent": 55,
+        "Serial_reset_wake_reason_for_this_cycle_verified": false,
+        "standby_current_measured": false
+      }
     }
   },
   "limitations": {
