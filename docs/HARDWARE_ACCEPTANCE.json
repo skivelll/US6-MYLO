@@ -3,8 +3,8 @@
   "stage": "working hardware prototype; partial acceptance",
   "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
   "installed_main": {
-    "sha256": "87472576c969a77c645ee3262ba2c785707e7b970f1046cf958c0d2b3043e5b3",
-    "bytes": 1420992,
+    "sha256": "896f9ccc06c6953fed18d8995f1d245253d642beb8f2267508f00c30188e1ddb",
+    "bytes": 1421120,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -14,15 +14,15 @@
     "audio_error": 0,
     "wifi_mode_after_test": 0,
     "latest_change": "SY6970 software charge hold, fresh one-shot telemetry and shared power UI",
-    "latest_validation": "flash hash verified; CHG0 WD0 and fresh ADC confirmed; user confirmed battery-only 3.96V and return to USB; reboot continuity and multimeter comparison pending"
+    "latest_validation": "2026-12-10 flash hash verified; COM5 camera1 freshADC hold1; boot_id=f5511f7b uptime61295 reset_reason0 before power transition; continuity and multimeter comparison pending"
   },
   "prepared_main": {
     "date": "2026-12-10",
     "sha256": "896f9ccc06c6953fed18d8995f1d245253d642beb8f2267508f00c30188e1ddb",
     "bytes": 1421120,
-    "installed": false,
+    "installed": true,
     "changes_after_installed_image": "clear ADC cache immediately on unexpected continuous mode; add boot_id/uptime/reset reason",
-    "validation": "81 host tests, native UI checks and both firmware builds passed; installation awaits USB connection"
+    "validation": "81 host tests, native UI checks and both firmware builds passed; installed2026-12-10 with verified hash and Serial runtime"
   },
   "validation": {
     "host_tests_passed": 81,
