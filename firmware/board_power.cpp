@@ -17,8 +17,13 @@ public:
         value=static_cast<std::uint8_t>(Wire.read());return true;
     }
     bool write(std::uint8_t reg,std::uint8_t value) override {
-        // This build has no charge-enable, current/voltage, OTG or reset API.
-        if(reg!=0x02&&reg!=0x03&&reg!=0x07) return false;
+        // Only the existing control/ADC fields and fixed limited trial
+        // profile are writable. No arbitrary current/voltage, OTG or reset API.
+        const bool control_reg=reg==0x02||reg==0x03||reg==0x07;
+        const bool fixed_trial=(reg==0x04&&value==0x02)||(reg==0x05&&value==0)||
+            (reg==0x06&&(value&0xfc)==0x40)||(reg==0x08&&value==0);
+        if(!control_reg&&!fixed_trial)return false;
+        if(reg==0x03&&(value&0x10)&&(value&0x60))return false;
         Wire.beginTransmission(SY6970_ADDRESS);Wire.write(reg);Wire.write(value);
         const bool ok=Wire.endTransmission()==0;
         Diagnostics.printf("POWER_WRITE reg=%02x value=%02x ack=%d\n",reg,value,ok);
@@ -41,9 +46,14 @@ void power_tick() {
         last_battery=status;last_battery_seen=millis();saw_battery=true;
     }
     static bool failed=false;
-    const bool current=!control.hold_verified();
-    if(current&&!failed) Diagnostics.printf("POWER_HOLD_FAILURE error=%s disconnect_battery=1\n",control.error());
+    const bool current=!control.verified_control();
+    if(current&&!failed) Diagnostics.printf("POWER_CONTROL_FAILURE error=%s disconnect_usb=1\n",control.error());
     failed=current;
+    static ChargeTestResult prior=ChargeTestResult::None;
+    if(status.charge_test_result!=prior) {
+        prior=status.charge_test_result;
+        Diagnostics.printf("CHARGE_TEST result=%u active=%d remaining_ms=%lu verified=%d hold=%d\n",unsigned(prior),status.charge_test_active,(unsigned long)status.charge_test_remaining_ms,control.verified_control(),control.hold_verified());
+    }
 }
 PowerStatus power_status() {
     const auto now=millis();auto status=control.status(now);
@@ -60,9 +70,20 @@ bool power_verify_sleep_hold() {
         wire_bus.read(0x03,config) && !(config&0x10) &&
         wire_bus.read(0x07,timer) && !(timer&0x30);
 }
+bool power_start_charge_test() {
+    const bool ok=control.start_charge_test(millis());
+    Diagnostics.printf("CHARGE_TEST start ok=%d limit_mA=%u target_mV=%u software_duration_ms=%lu\n",ok,unsigned(PowerControl::charge_test_current_ma),unsigned(PowerControl::charge_test_target_mv),(unsigned long)PowerControl::charge_test_duration_ms);
+    return ok;
+}
+bool power_stop_charge_test() {
+    const bool ok=control.stop_charge_test(millis());
+    Diagnostics.printf("CHARGE_TEST stop ok=%d hold=%d\n",ok,control.hold_verified());return ok;
+}
+bool power_charge_test_active(){return control.charge_test_active();}
 void power_log_status() {
     const auto now=millis();const auto raw=control.registers(now);const auto status=power_status();
     Diagnostics.printf("POWER_RUNTIME boot_id=%08lx uptime_ms=%lu reset_reason=%u\n",static_cast<unsigned long>(boot_id),static_cast<unsigned long>(now),unsigned(esp_reset_reason()));
+    Diagnostics.printf("CHARGE_TEST active=%d result=%u remaining_ms=%lu verified=%d current_valid=%d measured_mA=%u limit_mA=%u target_mV=%u software_timeout_only=1\n",status.charge_test_active,unsigned(status.charge_test_result),(unsigned long)status.charge_test_remaining_ms,control.verified_control(),status.charge_current_valid,status.charge_ma,status.charge_limit_ma,status.target_mv);
     const char* warning=status.battery_warning==BatteryWarning::Low?"low":
         status.battery_warning==BatteryWarning::None?"none":"unknown";
     Diagnostics.printf("POWER_BATTERY_ADVISORY state=%s low_mV=3500 low_delay_ms=10000 recovery_mV=3650 recovery_delay_ms=5000 provisional=1\n",warning);
@@ -70,7 +91,7 @@ void power_log_status() {
     Diagnostics.printf("POWER hold=%d available=%d adc_fresh=%d error=%s source=%u charge=%u BAT_node_mV=%u battery_terminal_confirmed=%d USB_mV=%u SYS_mV=%u charge_current_valid=%d charge_mA=%u config_charge_limit_mA=%u config_target_mV=%u input_limit_mA=%u fault_history=%02x fault_current=%02x\n",
         control.hold_verified(),status.available,status.adc_valid,control.error(),unsigned(status.source),unsigned(status.charge),status.bat_mv,status.voltage_is_battery,status.usb_mv,status.system_mv,status.charge_current_valid,status.charge_ma,status.charge_limit_ma,status.target_mv,status.input_limit_ma,status.fault_history,status.fault_current);
     Diagnostics.print("POWER_REGS");
-    constexpr std::uint8_t registers[]{0x00,0x02,0x03,0x04,0x06,0x07,0x0b,0x0e,0x0f,0x11,0x12,0x13,0x14};
+    constexpr std::uint8_t registers[]{0x00,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x0b,0x0e,0x0f,0x11,0x12,0x13,0x14};
     for(const auto reg:registers) Diagnostics.printf(" %02x=%02x",reg,raw.values[reg]);
     Diagnostics.println();
     if(saw_battery) Diagnostics.printf("POWER_LAST_BATTERY seen_ms_ago=%lu BAT_mV=%u SYS_mV=%u\n",

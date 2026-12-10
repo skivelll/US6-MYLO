@@ -1,4 +1,5 @@
 #include "mylo/device_ui.hpp"
+#include "mylo/power_control.hpp"
 #include "mylo_loader.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -13,7 +14,7 @@ constexpr std::uint32_t ink = 0x251D26;
 constexpr std::uint32_t berry = 0xA52C60;
 
 bool primary_action(const char* id) {
-    const char* actions[] = {"filter_done", "copy", "set_clock", "wifi", "transfer", "confirm_delete"};
+    const char* actions[] = {"filter_done", "copy", "set_clock", "wifi", "transfer", "confirm_delete", "charge_toggle"};
     for(const auto* action : actions) if(std::strcmp(id, action) == 0) return true;
     return false;
 }
@@ -82,15 +83,24 @@ lv_obj_t* DeviceUi::button(const char* id,const char* value,int x,int y,int widt
 }
 lv_obj_t* DeviceUi::control(const char* id) const { for(const auto& item:controls_) if(item.first==id) return item.second; return nullptr; }
 void DeviceUi::event(lv_event_t* event) { auto* self=static_cast<DeviceUi*>(lv_event_get_user_data(event)); std::string id; for(const auto& item:self->controls_) if(item.second==lv_event_get_target(event)) id=item.first; if(!id.empty()) self->action(id); }
+void DeviceUi::charge_pointer_event(lv_event_t* event) {
+    auto* self=static_cast<DeviceUi*>(lv_event_get_user_data(event));
+    if(lv_event_get_code(event)==LV_EVENT_PRESSED) {
+        self->charge_press_stop_=self->backend_.power_status().charge_test_active;
+        self->charge_press_valid_=true;
+    } else self->charge_press_valid_=false;
+}
 void DeviceUi::save_settings() { if(!backend_.save_settings(settings_)) { settings_=normalize_settings(backend_.settings()); show(UiScreen::Settings); lv_label_set_text(lv_obj_get_child(root_,0),"Не удалось сохранить"); } }
 void DeviceUi::frame(UiFrame image,int y,int height) { if(image.width<=0||image.height<=0||image.width>640||image.height>640||image.pixels.size()!=std::size_t(image.width*image.height)) { bounded_message(root_,backend_.status().c_str(),y,std::min(height,32)); return; } if(image_) { lv_obj_del(image_); image_=nullptr; } lv_img_cache_invalidate_src(&image_descriptor_); frame_=std::move(image); image_descriptor_={}; image_descriptor_.header.cf=LV_IMG_CF_TRUE_COLOR; image_descriptor_.header.w=frame_.width; image_descriptor_.header.h=frame_.height; image_descriptor_.data_size=frame_.pixels.size()*2; image_descriptor_.data=reinterpret_cast<const uint8_t*>(frame_.pixels.data()); image_=lv_img_create(root_); lv_img_set_src(image_,&image_descriptor_); int zoom=std::min(230*256/frame_.width,height*256/frame_.height); lv_img_set_zoom(image_,static_cast<uint16_t>(zoom)); lv_img_set_pivot(image_,0,0); lv_obj_set_pos(image_,(240-frame_.width*zoom/256)/2,y+(height-frame_.height*zoom/256)/2); }
 void DeviceUi::show(UiScreen screen) {
     if(!root_) return; screen_=screen; lv_obj_clean(root_); controls_.clear(); image_=nullptr; status_=nullptr; small_loader_=nullptr; lv_img_cache_invalidate_src(&image_descriptor_); frame_={};
     power_header_=nullptr; power_source_=nullptr; power_bat_=nullptr; power_usb_=nullptr; power_charge_=nullptr; power_note_=nullptr;
+    charge_source_=charge_bat_=charge_current_=charge_phase_=charge_time_=charge_note_=nullptr;
+    charge_press_valid_=false;
     const bool viewfinder=screen==UiScreen::Viewfinder;
     lv_obj_set_style_bg_color(root_,lv_color_hex(viewfinder?ink:paper),0);
     lv_obj_set_style_text_color(root_,lv_color_hex(viewfinder?paper:ink),0);
-    const char* titles[]={"US6:MYLO","Галерея","Фотография","Фильтры","Настройки","Передача","Удалить снимок?","Дата для штампа","Питание"};
+    const char* titles[]={"US6:MYLO","Галерея","Фотография","Фильтры","Настройки","Передача","Удалить снимок?","Дата для штампа","Питание","Проверка заряда"};
     text(titles[static_cast<int>(screen)],6,5,viewfinder?124:228);
     lv_obj_set_style_text_color(lv_obj_get_child(root_,0),lv_color_hex(viewfinder?powder:berry),0);
     if(screen==UiScreen::Viewfinder) { frame(backend_.preview(0,settings_),28,backend_.focus_failed()?80:126); button("gallery","Фото",4,194,74,event); button("filters","Фильтр",83,194,74,event); button("settings","Меню",162,194,74,event); if(backend_.focus_failed()) button("unfocused","Без фокуса",5,145,230,event); status_=bounded_message(root_,"",backend_.focus_failed()?112:156,backend_.focus_failed()?28:32); controls_.push_back({"status",status_}); refresh(); }
@@ -114,7 +124,19 @@ void DeviceUi::show(UiScreen screen) {
         power_charge_=bounded_message(root_,"",100,36); controls_.push_back({"power_charge",power_charge_});
         power_note_=bounded_message(root_,"",138,48); controls_.push_back({"power_note",power_note_});
         lv_label_set_long_mode(power_note_,LV_LABEL_LONG_WRAP);
-        button("power_back","Назад",5,194,230,event); refresh_power();
+        button("power_back","Назад",5,194,110,event);button("charge","Зарядка",125,194,110,event);refresh_power();
+    }
+    else if(screen==UiScreen::Charge) {
+        charge_source_=bounded_message(root_,"",28,20);controls_.push_back({"charge_source",charge_source_});
+        charge_bat_=bounded_message(root_,"",50,20);controls_.push_back({"charge_bat",charge_bat_});
+        charge_current_=bounded_message(root_,"",72,20);controls_.push_back({"charge_current",charge_current_});
+        charge_phase_=bounded_message(root_,"",94,20);controls_.push_back({"charge_phase",charge_phase_});
+        charge_time_=bounded_message(root_,"",116,20);controls_.push_back({"charge_time",charge_time_});
+        charge_note_=bounded_message(root_,"",138,48);lv_label_set_long_mode(charge_note_,LV_LABEL_LONG_WRAP);controls_.push_back({"charge_note",charge_note_});
+        auto* toggle=button("charge_toggle","Начать",5,194,110,event);
+        lv_obj_add_event_cb(toggle,charge_pointer_event,LV_EVENT_PRESSED,this);
+        lv_obj_add_event_cb(toggle,charge_pointer_event,LV_EVENT_PRESS_LOST,this);
+        button("charge_back","Назад",125,194,110,event);refresh_charge();
     }
     else if(screen==UiScreen::Transfer) {
         const auto url=backend_.transfer_url(), network=backend_.wifi_qr_payload();
@@ -150,7 +172,7 @@ void DeviceUi::refresh_power() {
         lv_obj_set_style_text_color(power_header_,lv_color_hex((power.control_error||fault||low)?0xFFB84D:paper),0);
         if(power.control_error||fault) lv_label_set_text(power_header_,"!");
         else if(!power.available) lv_label_set_text(power_header_,"--");
-        else if(power.source==PowerSource::Usb) lv_label_set_text(power_header_,"USB");
+        else if(power.source==PowerSource::Usb) lv_label_set_text(power_header_,power.charge_test_active?"USB+":"USB");
         else if(percent) {
             std::snprintf(value,sizeof value,"~%u%%",unsigned(power.battery_percent));lv_label_set_text(power_header_,value);
         }
@@ -163,7 +185,7 @@ void DeviceUi::refresh_power() {
     if(power.control_error) {
         lv_label_set_text(power_source_,"Питание: ошибка проверки"); lv_label_set_text(power_bat_,"BAT: нет данных");
         lv_label_set_text(power_usb_,"USB: нет данных"); lv_label_set_text(power_charge_,"Запрет заряда не проверен");
-        lv_label_set_text(power_note_,"Отсоедините аккумулятор.\nПроверка питания прервана."); return;
+        lv_label_set_text(power_note_,"Отключите USB.\nПроверка заряда прервана."); return;
     }
     if(!power.available) {
         lv_label_set_text(power_source_,"Питание: нет данных"); lv_label_set_text(power_bat_,"BAT: нет данных");
@@ -192,12 +214,42 @@ void DeviceUi::refresh_power() {
         lv_label_set_text(power_note_,power.charge_inhibited?"Профиль АКБ не проверен.\nПри OFF напряжение BAT\nможет отличаться от АКБ.":"При OFF это не обязательно\nнапряжение аккумулятора.");
     else lv_label_set_text(power_note_,power.charge_inhibited?"Профиль АКБ не проверен.\nЗарядка приостановлена.":"Процент заряда пока\nне измеряется.");
 }
+void DeviceUi::refresh_charge() {
+    if(!charge_source_)return;
+    const auto power=backend_.power_status();char value[256];
+    lv_label_set_text(charge_source_,power.available?power_source_text(power.source):"Питание: нет данных");
+    if(power.available&&power.adc_valid&&power.battery_voltage_valid)
+        std::snprintf(value,sizeof value,"%s: %u.%02u В",power.voltage_is_battery?"АКБ":"Вход BAT",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10));
+    else std::snprintf(value,sizeof value,"BAT: нет данных");
+    lv_label_set_text(charge_bat_,value);
+    const bool measured=power.available&&power.adc_valid&&power.charge_current_valid&&power.source==PowerSource::Usb&&
+        (power.charge==ChargeState::Charging||power.charge==ChargeState::Precharge)&&!power.control_error&&power.charge!=ChargeState::Fault;
+    if(measured)std::snprintf(value,sizeof value,"Ток: %u мА (измерен)",unsigned(power.charge_ma));
+    else std::snprintf(value,sizeof value,"Ток: нет измерения");
+    lv_label_set_text(charge_current_,value);
+    lv_label_set_text(charge_phase_,power.control_error?"Запрет не подтверждён":power_charge_text(power.available?power.charge:ChargeState::Unknown));
+    if(power.charge_test_active)std::snprintf(value,sizeof value,"Осталось: %u с",unsigned(power.charge_test_remaining_ms/1000+(power.charge_test_remaining_ms%1000!=0)));
+    else std::snprintf(value,sizeof value,"Предел: %u мА / %u.%03u В",unsigned(PowerControl::charge_test_current_ma),unsigned(PowerControl::charge_test_target_mv/1000),unsigned(PowerControl::charge_test_target_mv%1000));
+    lv_label_set_text(charge_time_,value);
+    if(power.control_error)lv_label_set_text(charge_note_,"Отключите USB.\nПроверка заряда прервана.");
+    else if(charge_action_declined_&&power.charge_test_result==charge_declined_result_)lv_label_set_text(charge_note_,"Действие отклонено.\nПроверьте питание и USB.");
+    else if(power.charge_test_active) {
+        std::snprintf(value,sizeof value,"Предел %u мА / %u.%03u В.\nТолько под наблюдением.\nПри нагреве отключите USB.",unsigned(PowerControl::charge_test_current_ma),unsigned(PowerControl::charge_test_target_mv/1000),unsigned(PowerControl::charge_test_target_mv%1000));
+        lv_label_set_text(charge_note_,value);
+    } else if(power.charge_test_result!=ChargeTestResult::None) {
+        std::snprintf(value,sizeof value,"%s\nЭто не полный заряд.",charge_test_result_text(power.charge_test_result));lv_label_set_text(charge_note_,value);
+    } else {
+        std::snprintf(value,sizeof value,"%u мин. Не полный заряд.\nНе оставляйте без присмотра.\nПри нагреве отключите USB.",unsigned(PowerControl::charge_test_duration_ms/60000));lv_label_set_text(charge_note_,value);
+    }
+    auto* toggle=control("charge_toggle");lv_label_set_text(lv_obj_get_child(toggle,0),power.charge_test_active?"Остановить":"Начать");
+}
 void DeviceUi::refresh() {
     if(screen_==UiScreen::Viewfinder && !power_header_) {
         power_header_=lv_label_create(root_); lv_obj_set_pos(power_header_,132,5); lv_obj_set_width(power_header_,54);
         lv_label_set_long_mode(power_header_,LV_LABEL_LONG_CLIP); controls_.push_back({"power_header",power_header_});
     }
     refresh_power();
+    refresh_charge();
     const bool failed=backend_.focus_failed();
     if(screen_==UiScreen::Viewfinder && failed!=last_focus_failed_) {
         last_focus_failed_=failed; show(UiScreen::Viewfinder); return;
@@ -228,6 +280,17 @@ void DeviceUi::action(const std::string& id) {
     else if(id=="settings") show(UiScreen::Settings);
     else if(id=="power") show(UiScreen::Power);
     else if(id=="power_back") show(UiScreen::Settings);
+    else if(id=="charge") {charge_action_declined_=false;show(UiScreen::Charge);}
+    else if(id=="charge_back") show(UiScreen::Power);
+    else if(id=="charge_toggle") {
+        if(!charge_press_valid_)return;
+        const bool stop=charge_press_stop_;charge_press_valid_=false;
+        // A release may occur after timeout/Serial changed the trial. Never
+        // reinterpret a held Stop press as Start, or a Start press as Stop.
+        if(stop!=backend_.power_status().charge_test_active) {charge_action_declined_=false;refresh_charge();return;}
+        charge_action_declined_=!(stop?backend_.stop_charge_test():backend_.start_charge_test());
+        charge_declined_result_=backend_.power_status().charge_test_result;refresh_charge();
+    }
     else if(id=="back") { if(screen_==UiScreen::Filters) { settings_=normalize_settings(backend_.settings()); show(selected_?UiScreen::Photo:UiScreen::Viewfinder); } else { selected_=0; show(UiScreen::Viewfinder); } }
     else if(id=="next_filter"||id=="previous_filter") { settings_.filter=static_cast<FilterId>((static_cast<int>(settings_.filter)+(id=="next_filter"?1:5))%6); show(UiScreen::Filters); }
     else if(id=="filter_done") { if(backend_.save_settings(settings_)) show(selected_?UiScreen::Photo:UiScreen::Viewfinder); else { settings_=normalize_settings(backend_.settings()); show(UiScreen::Filters); bounded_message(root_,"Не удалось сохранить",55,28); } }

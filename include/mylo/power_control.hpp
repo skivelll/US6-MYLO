@@ -18,6 +18,12 @@ public:
     PowerStatus status(std::uint32_t now) const;
     PowerRegisters registers(std::uint32_t now) const;
     bool hold_verified() const {return hold_verified_;}
+    static constexpr std::uint32_t charge_test_duration_ms=120000;
+    static constexpr std::uint16_t charge_test_current_ma=128,charge_test_target_mv=4096;
+    bool start_charge_test(std::uint32_t now);
+    bool stop_charge_test(std::uint32_t now);
+    bool charge_test_active() const {return trial_active_;}
+    bool verified_control() const {return trial_active_?trial_verified_:hold_verified_;}
     const char* error() const {return error_;}
 private:
     PowerRegisterBus& bus_;
@@ -25,6 +31,13 @@ private:
     bool hold_verified_=false,pending_=false,sampled_=false,attempted_=false;
     std::uint32_t last_poll_=0,started_=0,last_sample_=0,last_attempt_=0;
     const char* error_="not_started";
+    bool trial_active_=false,trial_verified_=false;
+    ChargeTestResult trial_result_=ChargeTestResult::None;
+    std::uint32_t trial_started_=0;
+    std::array<std::uint8_t,0x15> trial_profile_{};
+    void poll(std::uint32_t now);
+    bool finish_trial(ChargeTestResult reason);
+    ChargeTestResult verify_trial();
     bool read(std::uint8_t reg,std::uint8_t& value);
     bool update(std::uint8_t reg,std::uint8_t value);
     bool hold();

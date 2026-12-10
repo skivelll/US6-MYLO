@@ -32,5 +32,7 @@ public:
     virtual bool date_time_valid() = 0;
     virtual UiFrame live_frame() { return {}; }
     virtual PowerStatus power_status() { return {}; }
+    virtual bool start_charge_test() { return false; }
+    virtual bool stop_charge_test() { return false; }
 };
 }

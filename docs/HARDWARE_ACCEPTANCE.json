@@ -3,8 +3,8 @@
   "stage": "working hardware prototype; partial acceptance",
   "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
   "installed_main": {
-    "sha256": "e0f69d96dfd999ca3b7f797ff6ffea6edcbbd7ff1a1b57f6510fb4b36a7cb4a9",
-    "bytes": 1438992,
+    "sha256": "8a631318e057547133682defd00746187a771464a1073c692fe2780586b0a931",
+    "bytes": 1446224,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -13,20 +13,20 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "BOOT GPIO0 verified; hold2s/release deep sleep, GPIO0EXT0 wake; peripheral quiesce and retained clock flags",
-    "latest_validation": "Flash hash verified; GPIO0 probe confirmed; BOOT hold slept and press woke; Serial DEEPSLEEP/EXT0 sequence1 camera1 freshADC hold1 currentfault00 audio_error0; user UI/touch confirmed; battery-only cycle confirmed by user,3840mV/~55%",
-    "boot_id": "20702798"
+    "latest_change": "Fixed attended charge trial128mA/4096mV/120s; default hold and BOOT stop-before-sleep",
+    "latest_validation": "Final image flash hash verified; COM5 fresh ADC, camera1/audio_error0, CHG0/WD0, no current faults. Trial on preceding64556bfa image:100mA fresh samples, verified deadline stop, user responsive UI and no noticeable heat/smell.",
+    "boot_id": "4d82369c"
   },
   "prepared_main": {
     "date": "2026-12-10",
-    "sha256": "e0f69d96dfd999ca3b7f797ff6ffea6edcbbd7ff1a1b57f6510fb4b36a7cb4a9",
-    "bytes": 1438992,
+    "bytes": 1446224,
+    "sha256": "8a631318e057547133682defd00746187a771464a1073c692fe2780586b0a931",
     "installed": true,
-    "changes_after_installed_image": "none; current installed image matches",
-    "validation": "120 host tests, existing LVGL UI regression, both PIO targets passed; reviewed and uploaded; USB+pack DEEPSLEEP/EXT0 and UI/touch verified; battery-only cycle confirmed by user"
+    "changes_after_installed_image": "none; current source matches",
+    "validation": "135 host tests and UI passed; after final polling-only change26 controller tests and both PIO targets passed; final uploaded hash verified, default hold confirmed"
   },
   "validation": {
-    "host_tests_passed": 120,
+    "host_tests_passed": 135,
     "usb_reconnect_experiment": {
       "previous_trial": "USB power/UI returned, CDC failed; Windows descriptor failure code43; old boot marker unavailable, no-reset continuity inconclusive",
       "user_report": "same PC also needed RST after reconnecting another ESP; host-only cause not established",
@@ -43,7 +43,7 @@
     },
     "power": {
       "chip_identity": "REG14=0C, PN001",
-      "user_state_at_read": "USB and battery attached, switch OFF",
+      "user_state_at_read": "USB and battery attached, switch ON; after attended charge trial",
       "baseline": {
         "REG03": "1A",
         "REG04": "20",
@@ -51,8 +51,8 @@
         "REG07": "9D",
         "REG02": "1D"
       },
-      "configured_charge_limit_mA_not_actual_current": 2048,
-      "configured_target_mV": 4208,
+      "configured_charge_limit_mA_not_actual_current": 128,
+      "configured_target_mV": 4096,
       "input_limit_mA": 500,
       "charge_hold_readback": {
         "REG03": "0A",
@@ -90,6 +90,56 @@
         "ADC_offset_applied_mV": 0,
         "calibration_complete": false,
         "physical_state_after_meter_read": "USB and battery unplugged, switchOFF per user"
+      },
+      "charge_trial": {
+        "date": "2026-12-10",
+        "scope": "one attended software-bounded charge trial; not a full charge or validated cell profile",
+        "battery_connected": true,
+        "switch": "ON",
+        "USB_connected": true,
+        "case_modified": false,
+        "tested_image": {
+          "bytes": 1446224,
+          "sha256": "64556bfa613443ccb2d3e3ed9222ca8e8eaa67f6a9370e7ed1b1cedb030e9599"
+        },
+        "final_installed_image": {
+          "bytes": 1446224,
+          "sha256": "8a631318e057547133682defd00746187a771464a1073c692fe2780586b0a931"
+        },
+        "final_source_difference": "also poll REG05/REG08 for truthful pre-trial diagnostic snapshots; charge state machine unchanged",
+        "limit_mA": 128,
+        "target_mV": 4096,
+        "precharge_mA": 64,
+        "termination_mA": 64,
+        "software_duration_ms": 120000,
+        "measured_current_mA_values": [
+          100
+        ],
+        "active_BAT_node_mV_values": [
+          3904,
+          3924
+        ],
+        "active_fresh_samples": 24,
+        "profile_readback": "04=02 05=00 06=42 07=8D 08=00",
+        "result": "Expired; verified hold CHG=0 and watchdog=0",
+        "automatic_resume": false,
+        "current_fault_during_samples": 0,
+        "user_UI_responsive_after_trial": true,
+        "user_no_noticeable_heat_or_smell": true,
+        "numerical_cell_temperature_measured": false,
+        "final_boot_id": "4d82369c",
+        "final_startup_hold_verified": true,
+        "logs": [
+          "E:\\US6CAM\\hardware\\power_20261209\\charge_trial_20261210\\serial.log",
+          "E:\\US6CAM\\hardware\\power_20261209\\charge_trial_final_20261210\\serial.log"
+        ],
+        "remaining": [
+          "full charge and termination at target not physically verified",
+          "exact pack profile unknown",
+          "no independent 120s hardware cutoff",
+          "PMU POR defaults remain",
+          "standby current/autonomy/SOC calibration unmeasured"
+        ]
       }
     },
     "stage5_host_files": {
@@ -230,12 +280,12 @@
   "limitations": {
     "focus": "optical assessment deferred by user until assembly; loose lens suspected by user, not verified",
     "microSD_and_USB_MSC": "card absent; excluded from physical tests",
-    "battery": "user confirmed switchON, battery-only operation 3.96V and return to USB; profile unavailable; software charge hold verified while running, defaults return after PMU POR; multimeter calibration, charging and autonomy unverified",
+    "battery": "One attended120s128mA/4096mV trial passed:100mA measured, verified automatic CHG0; no noticeable heat/smell per user. Exact pack profile/full charge/temperature/standby current/autonomy/SOC not validated. Hold volatile across PMU POR.",
     "antenna_range_gain": "not measured"
   },
   "previous_installed_main": {
-    "sha256": "c4e5d5ae8aef167601ceedbbb5f337b85230651242f57a07bdf930454507fc9a",
-    "bytes": 1424608,
+    "sha256": "e0f69d96dfd999ca3b7f797ff6ffea6edcbbd7ff1a1b57f6510fb4b36a7cb4a9",
+    "bytes": 1438992,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -244,8 +294,8 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "Low-voltage advisory and approximate generic-OCV percentage with10s directional stability",
-    "latest_validation": "Uploaded with flash hash verification; COM5 fresh ADC, charge hold, USB4900mV, currentfault00, UI confirmed by user; percentage correctly unavailable on USB with battery unplugged; separate battery-only startup: user confirmed3840mV and~55%; display verified, capacity uncalibrated",
-    "boot_id": "aae3e89b"
+    "latest_change": "BOOT GPIO0 verified; hold2s/release deep sleep, GPIO0EXT0 wake; peripheral quiesce and retained clock flags",
+    "latest_validation": "Flash hash verified; GPIO0 probe confirmed; BOOT hold slept and press woke; Serial DEEPSLEEP/EXT0 sequence1 camera1 freshADC hold1 currentfault00 audio_error0; user UI/touch confirmed; battery-only cycle confirmed by user,3840mV/~55%",
+    "boot_id": "20702798"
   }
 }

@@ -230,6 +230,7 @@ public:
             if(sound_changed)success_tone(value_);}return ok;
     }
     void capture() override {
+        if(board::power_charge_test_active()){message="Сначала остановите проверку заряда";return;}
 #if MYLO_DIAGNOSTICS
         if(diagnostic_focus_active){message="Идёт проверка фокуса";return;}
 #endif
@@ -244,7 +245,7 @@ public:
         const auto state=capture_controller.state();
         return state==CaptureState::Focusing || state==CaptureState::Capturing || state==CaptureState::Saving;
     }
-    void capture_unfocused() override {if(transfer_mode==Transfer::None)capture_controller.accept_unfocused();}
+    void capture_unfocused() override {if(transfer_mode==Transfer::None&&!board::power_charge_test_active())capture_controller.accept_unfocused();}
     bool set_datetime(const std::string& text) override {
         int y,m,d,h,minute,n=0;
         if(sscanf(text.c_str(),"%d-%d-%d %d:%d%n",&y,&m,&d,&h,&minute,&n)!=5 || n!=int(text.size()) || !valid_date({y,m,d}) || h<0 || h>23 || minute<0 || minute>59)return false;
@@ -319,6 +320,18 @@ public:
         return preview(0,value_);
     }
     PowerStatus power_status() override {return board::power_status();}
+    bool start_charge_test() override {
+        if(transfer_mode!=Transfer::None||capture_busy()||held_frame||board::wifi_scan_active()||board::audio_busy()) {
+            message="Проверка заряда: устройство занято";return false;
+        }
+#if MYLO_DIAGNOSTICS
+        if(diagnostic_focus_active)return false;
+#endif
+        const bool ok=board::power_start_charge_test();message=ok?"Проверка заряда: 2 минуты":"Запуск заряда отклонён";return ok;
+    }
+    bool stop_charge_test() override {
+        const bool ok=board::power_stop_charge_test();message=ok?"Заряд остановлен":"Отключите USB: заряд не проверен";return ok;
+    }
 } backend;
 DeviceUi device_ui(backend);
 
@@ -333,7 +346,7 @@ const char* sleep_block_reason() {
     if(diagnostic_focus_active)return "focus_probe";
 #endif
     const auto power=board::power_status();
-    if(!power.available||!power.adc_valid||power.control_error||!power.charge_inhibited||
+    if(!power.available||!power.adc_valid||power.control_error||(!power.charge_inhibited&&!power.charge_test_active)||
        power.source==PowerSource::Unknown||(power.faults_valid&&power.fault_current))return "power_unverified";
     return nullptr;
 }
@@ -343,6 +356,9 @@ void drain_sleep_log() {
         board::Diagnostics.tick();
 }
 void request_boot_sleep() {
+    if(board::power_charge_test_active()&&!board::power_stop_charge_test()) {
+        message="Отключите USB: сон отменён";return;
+    }
     const auto blocked=sleep_block_reason();
     if(blocked || digitalRead(0)==LOW || !board::power_verify_sleep_hold()) {
         board::Diagnostics.printf("BOOT_SLEEP rejected reason=%s\n",blocked?blocked:"power_or_button");
@@ -391,6 +407,7 @@ void request_boot_sleep() {
 }
 
 bool BoardBackend::start_transfer(bool usb) {
+    if(board::power_charge_test_active()){message="Сначала остановите проверку заряда";return false;}
     if(transfer_mode!=Transfer::None){message="Передача уже запущена";return false;}
     if(board::wifi_scan_active()){message="Дождитесь проверки Wi-Fi";return false;}
     if(usb && !sd_ok){message="USB недоступен: нет карты SD";return false;}
@@ -553,7 +570,7 @@ void loop() {
     if(transfer_mode==Transfer::Wifi)server.handleClient();
     if(board::Diagnostics.available()) {
         const int input=board::Diagnostics.read();
-        if(MYLO_DIAGNOSTICS || input=='i'){
+        if(MYLO_DIAGNOSTICS || input=='i' || input=='g' || input=='s'){
         switch(input) {
         case 'i':{
             board::Diagnostics.printf("BOOT_INPUT gpio=0 level=%d presses=%lu releases=%lu sleep_enabled=1\n",digitalRead(0),(unsigned long)boot_presses,(unsigned long)boot_releases);
@@ -569,6 +586,8 @@ void loop() {
             diagnostic_af_registers();
 #endif
             break;}
+        case 'g':if(backend.start_charge_test())device_ui.show(UiScreen::Charge);board::power_log_status();break;
+        case 's':backend.stop_charge_test();board::power_log_status();break;
 #if MYLO_DIAGNOSTICS
         case 'a':diagnostic_focus_start();break;
 #endif
@@ -585,7 +604,7 @@ void loop() {
         case 'x':backend.stop_transfer();if(!backend.transfer_active())device_ui.show(UiScreen::Viewfinder);break;
         }
         board::Diagnostics.println(message.c_str());
-        }else board::Diagnostics.println("Only read-only status i is enabled in main firmware");
+        }else board::Diagnostics.println("Main commands: i=status, g=fixed charge trial, s=stop trial");
     }
 #if MYLO_DIAGNOSTICS
     diagnostic_focus_tick(millis());

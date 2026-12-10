@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 namespace mylo {
-enum class UiScreen { Viewfinder, Gallery, Photo, Filters, Settings, Transfer, DeleteConfirm, Clock, Power };
+enum class UiScreen { Viewfinder, Gallery, Photo, Filters, Settings, Transfer, DeleteConfirm, Clock, Power, Charge };
 class DeviceUi {
 public:
     explicit DeviceUi(UiBackend& backend) : backend_(backend) {}
@@ -32,6 +32,15 @@ private:
     lv_obj_t* power_usb_ = nullptr;
     lv_obj_t* power_charge_ = nullptr;
     lv_obj_t* power_note_ = nullptr;
+    lv_obj_t* charge_source_ = nullptr;
+    lv_obj_t* charge_bat_ = nullptr;
+    lv_obj_t* charge_current_ = nullptr;
+    lv_obj_t* charge_phase_ = nullptr;
+    lv_obj_t* charge_time_ = nullptr;
+    lv_obj_t* charge_note_ = nullptr;
+    bool charge_action_declined_ = false;
+    ChargeTestResult charge_declined_result_ = ChargeTestResult::None;
+    bool charge_press_valid_ = false, charge_press_stop_ = false;
     lv_img_dsc_t image_descriptor_{};
     UiFrame frame_;
     std::vector<UiPhoto> photos_;
@@ -46,7 +55,9 @@ private:
     void frame(UiFrame image, int y, int height);
     void save_settings();
     void refresh_power();
+    void refresh_charge();
     static void event(lv_event_t* event);
+    static void charge_pointer_event(lv_event_t* event);
     void action(const std::string& id);
 };
 }

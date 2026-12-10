@@ -6,6 +6,7 @@ namespace mylo {
 enum class PowerSource { Unknown, Usb, Battery };
 enum class ChargeState { Unknown, Held, Idle, Precharge, Charging, Complete, Fault };
 enum class BatteryWarning { Unknown, None, Low };
+enum class ChargeTestResult { None, Running, UserStopped, Completed, Expired, Prerequisite, IoError, ConfigChanged, UsbLost, Fault, Stale, AdcTimeout };
 struct PowerRegisters {
     std::array<std::uint8_t,0x15> values{};
     bool valid=false, adc_fresh=false, faults_valid=false;
@@ -13,6 +14,9 @@ struct PowerRegisters {
 };
 struct PowerStatus {
     bool available=false, adc_valid=false, charge_inhibited=false, control_error=false;
+    bool charge_test_active=false;
+    std::uint32_t charge_test_remaining_ms=0;
+    ChargeTestResult charge_test_result=ChargeTestResult::None;
     bool battery_voltage_valid=false, usb_voltage_valid=false, system_voltage_valid=false;
     // With USB connected and Q3 OFF, BAT is not necessarily the cell terminal.
     bool voltage_is_battery=false, charge_current_valid=false;
@@ -30,4 +34,5 @@ struct PowerStatus {
 PowerStatus decode_power(const PowerRegisters& registers);
 const char* power_source_text(PowerSource source);
 const char* power_charge_text(ChargeState charge);
+const char* charge_test_result_text(ChargeTestResult result);
 }

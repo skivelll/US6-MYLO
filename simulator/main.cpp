@@ -34,6 +34,9 @@ public: Settings s{}; int captures=0,copies=0,deletes=0; bool transfer=false,usb
 Settings settings() override{return s;} bool save_settings(const Settings& value) override{if(fail_save)return false;s=value;return true;}
 bool capture_busy() const override{return busy;}
 PowerStatus power_status() override{return power;}
+int charge_starts=0,charge_stops=0;bool refuse_charge=false;
+bool start_charge_test() override {++charge_starts;if(refuse_charge)return false;power.charge_test_active=true;power.charge_test_remaining_ms=120000;power.charge_test_result=ChargeTestResult::Running;return true;}
+bool stop_charge_test() override {++charge_stops;if(refuse_charge)return false;power.charge_test_active=false;power.charge_test_remaining_ms=0;power.charge_test_result=ChargeTestResult::UserStopped;return true;}
 void capture() override{if(!transfer) ++captures;} bool focus_failed() override{return focus;} void capture_unfocused() override{focus=false;++captures;} std::vector<UiPhoto> photos(uint32_t before,std::size_t) override{return before>1?std::vector<UiPhoto>{{1,"MYLO_000001"}}:std::vector<UiPhoto>{};}
 UiFrame preview(uint32_t,const Settings& value) override{last_filter=value.filter;UiFrame f;f.width=160;f.height=100; f.pixels.assign(16000,0x9cf3); return f;}
 bool save_copy(uint32_t,const Settings&) override{++copies;return true;} bool remove_photo(uint32_t) override{++deletes;return true;}
@@ -112,7 +115,7 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     require(std::string(lv_label_get_text(ui.control("power_bat"))).find("нет данных")!=std::string::npos,"lost telemetry clears old voltage");
     screenshot("build/ui_power_unknown.bmp");backend.power.control_error=true;ui.refresh();pump(20);
     require(std::string(lv_label_get_text(ui.control("power_charge")))=="Запрет заряда не проверен","unverified charge inhibit explicit");
-    require(std::string(lv_label_get_text(ui.control("power_note"))).find("Отсоедините аккумулятор")!=std::string::npos,"charge control failure has physical recovery");
+    require(std::string(lv_label_get_text(ui.control("power_note"))).find("Отключите USB")!=std::string::npos,"charge control failure requests USB disconnect");
     screenshot("build/ui_power_control_error.bmp");ui.show(UiScreen::Viewfinder);pump(20);
     require(std::string(lv_label_get_text(ui.control("power_header")))=="!","control failure overrides unavailable header");
     backend.power=power_demo_status(2);require(backend.power.battery_warning==BatteryWarning::Low,"demo qualifies sustained low via monitor");
@@ -168,6 +171,53 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     backend.power=power_demo_status(2);ui.refresh();backend.power={};ui.refresh();
     require(std::string(lv_label_get_text(ui.control("power_note")))=="Измерения недоступны.","stale telemetry clears low advisory");
     require(lv_obj_get_style_text_color(ui.control("power_bat"),LV_PART_MAIN).full==lv_color_hex(0x251D26).full,"stale telemetry clears low color");
+    backend.power=power_demo_status(3);backend.power.bat_mv=3864;
+    ui.show(UiScreen::Power);click(ui,"charge");
+    require(ui.screen()==UiScreen::Charge,"charge page navigation");
+    require(backend.charge_starts==0&&!backend.power.charge_test_active,"opening charge page never starts charging");
+    require(std::string(lv_label_get_text(ui.control("charge_bat"))).find("Вход BAT")==0,"USB charge voltage is controller BAT node");
+    require(std::string(lv_label_get_text(ui.control("charge_current"))).find("128")==std::string::npos,"configured limit is never measured current");
+    require(std::string(lv_label_get_text(ui.control("charge_time"))).find("128")!=std::string::npos,"profile limit separately labelled");
+    for(const char* id:{"charge_toggle","charge_back"}) {
+        lv_area_t area;lv_obj_get_coords(ui.control(id),&area);
+        require(area.y1>=194&&area.y2<240&&lv_obj_get_height(ui.control(id))>=40,"charge buttons stay within screen");
+    }
+    screenshot("build/ui_charge_ready.bmp");click(ui,"charge_toggle");
+    require(backend.charge_starts==1&&backend.power.charge_test_active,"explicit start invokes backend once");
+    backend.power.charge=ChargeState::Charging;backend.power.adc_valid=true;backend.power.charge_current_valid=true;backend.power.charge_ma=100;
+    backend.power.charge_test_remaining_ms=119001;ui.refresh();pump(20);
+    require(std::string(lv_label_get_text(ui.control("charge_current"))).find("100 мА")!=std::string::npos,"actual current shown separately from128mA limit");
+    require(std::string(lv_label_get_text(ui.control("charge_time"))).find("120 с")!=std::string::npos,"remaining seconds round up");
+    screenshot("build/ui_charge_running.bmp");click(ui,"charge_back");
+    require(ui.screen()==UiScreen::Power&&backend.power.charge_test_active&&backend.charge_stops==0,"leaving charge screen does not extend or stop backend trial");
+    click(ui,"charge");require(backend.charge_starts==1,"reopening active trial never restarts timeout");
+    const auto hold_charge_button=[&] {
+        lv_area_t area;lv_obj_get_coords(ui.control("charge_toggle"),&area);
+        mouse_x=(area.x1+area.x2)/2;mouse_y=(area.y1+area.y2)/2;pressed=true;pump(60);
+    };
+    const auto starts_before_expiry=backend.charge_starts,stops_before_expiry=backend.charge_stops;
+    hold_charge_button();backend.power.charge_test_active=false;backend.power.charge_test_result=ChargeTestResult::Expired;backend.power.charge=ChargeState::Held;ui.refresh();
+    pressed=false;pump(60);
+    require(backend.charge_starts==starts_before_expiry&&backend.charge_stops==stops_before_expiry,"held Stop release after expiry cannot start a new trial");
+    hold_charge_button();backend.power.charge_test_active=true;backend.power.charge_test_result=ChargeTestResult::Running;backend.power.charge=ChargeState::Charging;ui.refresh();
+    pressed=false;pump(60);
+    require(backend.charge_starts==starts_before_expiry&&backend.charge_stops==stops_before_expiry,"held Start release after external start cannot stop the trial");
+    backend.power.charge_current_valid=false;ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("charge_current"))).find("100")==std::string::npos,"stale current disappears");
+    click(ui,"charge_toggle");require(backend.charge_stops==1&&!backend.power.charge_test_active,"stop invokes backend once");
+    backend.refuse_charge=true;click(ui,"charge_toggle");
+    require(!backend.power.charge_test_active,"declined start cannot mark active");
+    require(std::string(lv_label_get_text(ui.control("charge_note"))).find("отклонено")!=std::string::npos,"declined action visible");
+    screenshot("build/ui_charge_declined.bmp");
+    backend.power.charge_test_result=ChargeTestResult::Expired;backend.power.charge=ChargeState::Held;ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("charge_note"))).find(charge_test_result_text(ChargeTestResult::Expired))==0,"expired backend result supersedes prior declined action");
+    const auto attempts=backend.charge_starts;ui.refresh();require(backend.charge_starts==attempts,"expired refresh never auto starts");
+    screenshot("build/ui_charge_expired.bmp");backend.power.charge_test_result=ChargeTestResult::Completed;backend.power.charge=ChargeState::Complete;ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("charge_phase")))==power_charge_text(ChargeState::Complete),"completion is charger status");
+    require(std::string(lv_label_get_text(ui.control("charge_note"))).find("не полный заряд")!=std::string::npos,"trial completion is not100percent");
+    screenshot("build/ui_charge_completed.bmp");backend.power.control_error=true;ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("charge_note"))).find("Отключите USB")==0,"failed charge hold requests USBoff withoutJSTchanges");
+    screenshot("build/ui_charge_control_error.bmp");backend.refuse_charge=false;
     backend.power={};ui.show(UiScreen::Viewfinder);pump(20);
     std::cout<<"PASS power UI: unknown, USB/BAT distinction, charge hold, live refresh and touch bounds\n";
 }

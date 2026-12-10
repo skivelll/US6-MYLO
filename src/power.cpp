@@ -72,6 +72,23 @@ const char* power_source_text(PowerSource source) {
         default:return "Питание: нет данных";
     }
 }
+const char* charge_test_result_text(ChargeTestResult result) {
+    switch(result) {
+        case ChargeTestResult::None:return "Испытание не запущено";
+        case ChargeTestResult::Running:return "Пробная зарядка";
+        case ChargeTestResult::UserStopped:return "Остановлено";
+        case ChargeTestResult::Completed:return "Контроллер завершил заряд";
+        case ChargeTestResult::Expired:return "Две минуты истекли";
+        case ChargeTestResult::Prerequisite:return "Условия не выполнены";
+        case ChargeTestResult::IoError:return "Ошибка связи с PMU";
+        case ChargeTestResult::ConfigChanged:return "Настройки изменились";
+        case ChargeTestResult::UsbLost:return "USB отключён";
+        case ChargeTestResult::Fault:return "Ошибка зарядника";
+        case ChargeTestResult::Stale:return "Измерения устарели";
+        case ChargeTestResult::AdcTimeout:return "Ошибка измерения";
+    }
+    return "Нет данных";
+}
 const char* power_charge_text(ChargeState charge) {
     switch(charge) {
         case ChargeState::Held:return "Заряд приостановлен";
