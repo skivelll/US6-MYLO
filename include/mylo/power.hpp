@@ -19,6 +19,9 @@ struct PowerStatus {
     PowerSource source=PowerSource::Unknown;
     ChargeState charge=ChargeState::Unknown;
     BatteryWarning battery_warning=BatteryWarning::Unknown;
+    // Generic voltage-curve estimate, not a measured state of charge.
+    bool battery_percent_valid=false;
+    std::uint8_t battery_percent=0;
     std::uint16_t bat_mv=0, usb_mv=0, system_mv=0, charge_ma=0;
     std::uint16_t charge_limit_ma=0, input_limit_ma=0, target_mv=0;
     bool faults_valid=false, thermal_regulation=false;

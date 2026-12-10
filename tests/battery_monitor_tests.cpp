@@ -11,6 +11,63 @@ void feed(BatteryMonitor& monitor,const PowerStatus& s,std::uint32_t start,unsig
 }
 }
 int main() {
+    test("battery_percentage_uses_provisional_curve_and_five_percent_steps",[]{
+        BatteryMonitor monitor;CHECK(!monitor.estimate_valid());
+        monitor.update(battery(3840),0);
+        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==55);
+    });
+    test("battery_percentage_curve_is_bounded_monotonic_and_rounded",[]{
+        unsigned prior=0;
+        for(unsigned mv=2500;mv<=4608;++mv) {
+            BatteryMonitor monitor;monitor.update(battery(mv),0);
+            CHECK(monitor.estimate_valid());const auto value=monitor.estimated_percent();
+            CHECK(value>=prior);CHECK(value<=100);CHECK(value%5==0);prior=value;
+            if(mv<=3306) CHECK(value==0);
+            if(mv>=4177) CHECK(value==100);
+        }
+        const unsigned millivolts[]{3306,3687,3741,3775,3793,3821,3884,3945,4008,4086,4177};
+        for(unsigned i=0;i<11;++i) {
+            BatteryMonitor monitor;monitor.update(battery(millivolts[i]),0);
+            CHECK(monitor.estimated_percent()==i*10);
+        }
+    });
+    test("battery_percentage_requires_stable_candidate_and_cancels_rebound",[]{
+        BatteryMonitor monitor;monitor.update(battery(3840),0);
+        feed(monitor,battery(3884),1000,9000);CHECK(monitor.estimated_percent()==55);
+        monitor.update(battery(3840),11000);feed(monitor,battery(3884),12000,9000);
+        CHECK(monitor.estimated_percent()==55);
+        monitor.update(battery(3884),22000);CHECK(monitor.estimated_percent()==60);
+        feed(monitor,battery(3821),23000,10000);CHECK(monitor.estimated_percent()==50);
+    });
+    test("battery_percentage_direction_window_ignores_refresh_count",[]{
+        BatteryMonitor monitor;monitor.update(battery(3840),0);
+        for(unsigned i=0;i<1000;++i) monitor.update(battery(3884),1000);
+        CHECK(monitor.estimated_percent()==55);
+        feed(monitor,battery(3884),2000,8000);CHECK(monitor.estimated_percent()==55);
+        monitor.update(battery(3945),11000);CHECK(monitor.estimated_percent()==60);
+        feed(monitor,battery(3945),12000,9000);CHECK(monitor.estimated_percent()==60);
+        monitor.update(battery(3945),22000);CHECK(monitor.estimated_percent()==70);
+        feed(monitor,battery(4008),23000,9000);
+        // Crossing to the opposite side starts a new window.
+        feed(monitor,battery(3884),33000,9000);CHECK(monitor.estimated_percent()==70);
+        monitor.update(battery(3884),43000);CHECK(monitor.estimated_percent()==60);
+    });
+    test("battery_percentage_handles_wrap_and_gap_reinitialization",[]{
+        BatteryMonitor monitor;const std::uint32_t start=0xfffff000u;
+        monitor.update(battery(3840),start);
+        feed(monitor,battery(3884),start+1000,10000);CHECK(monitor.estimated_percent()==60);
+        monitor.update(battery(4177),start+14001);CHECK(monitor.estimated_percent()==100);
+        monitor.update(PowerStatus{},start+15000);CHECK(!monitor.estimate_valid());
+        CHECK(monitor.estimated_percent()==0);
+        monitor.update(battery(3840),start+16000);CHECK(monitor.estimated_percent()==55);
+    });
+    test("battery_percentage_adjacent_bin_jitter_cannot_freeze_high_estimate",[]{
+        BatteryMonitor monitor;monitor.update(battery(3844),0);
+        for(unsigned time=3000;time<=18000;time+=3000)
+            monitor.update(battery((time/3000)%2?3384:3424),time);
+        CHECK(monitor.warning()==BatteryWarning::Low);
+        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()<=5);
+    });
     test("battery_warning_waits_for_sustained_low_voltage",[]{
         BatteryMonitor monitor;CHECK(monitor.warning()==BatteryWarning::Unknown);
         feed(monitor,battery(3500),100,9000);CHECK(monitor.warning()==BatteryWarning::None);
@@ -49,7 +106,9 @@ int main() {
                 case 8:s.faults_valid=true;s.fault_current=0x10;break;
             }
             monitor.update(s,11000);CHECK(monitor.warning()==BatteryWarning::Unknown);
+            CHECK(!monitor.estimate_valid());CHECK(monitor.estimated_percent()==0);
             feed(monitor,battery(3300),12000,9000);CHECK(monitor.warning()==BatteryWarning::None);
+            CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==0);
         }
     });
     test("battery_polling_gap_restarts_debounce_and_clears_old_warning",[]{

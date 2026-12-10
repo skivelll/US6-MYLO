@@ -47,7 +47,9 @@ void power_tick() {
 }
 PowerStatus power_status() {
     const auto now=millis();auto status=control.status(now);
-    battery_monitor.update(status,now);status.battery_warning=battery_monitor.warning();return status;
+    battery_monitor.update(status,now);status.battery_warning=battery_monitor.warning();
+    status.battery_percent_valid=battery_monitor.estimate_valid();
+    status.battery_percent=battery_monitor.estimated_percent();return status;
 }
 void power_log_status() {
     const auto now=millis();const auto raw=control.registers(now);const auto status=power_status();
@@ -55,6 +57,7 @@ void power_log_status() {
     const char* warning=status.battery_warning==BatteryWarning::Low?"low":
         status.battery_warning==BatteryWarning::None?"none":"unknown";
     Diagnostics.printf("POWER_BATTERY_ADVISORY state=%s low_mV=3500 low_delay_ms=10000 recovery_mV=3650 recovery_delay_ms=5000 provisional=1\n",warning);
+    Diagnostics.printf("POWER_BATTERY_ESTIMATE valid=%d percent=%u method=generic_ocv candidate_delay_ms=10000 provisional=1\n",status.battery_percent_valid,unsigned(status.battery_percent));
     Diagnostics.printf("POWER hold=%d available=%d adc_fresh=%d error=%s source=%u charge=%u BAT_node_mV=%u battery_terminal_confirmed=%d USB_mV=%u SYS_mV=%u charge_current_valid=%d charge_mA=%u config_charge_limit_mA=%u config_target_mV=%u input_limit_mA=%u fault_history=%02x fault_current=%02x\n",
         control.hold_verified(),status.available,status.adc_valid,control.error(),unsigned(status.source),unsigned(status.charge),status.bat_mv,status.voltage_is_battery,status.usb_mv,status.system_mv,status.charge_current_valid,status.charge_ma,status.charge_limit_ma,status.target_mv,status.input_limit_ma,status.fault_history,status.fault_current);
     Diagnostics.print("POWER_REGS");

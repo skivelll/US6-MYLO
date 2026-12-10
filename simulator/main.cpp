@@ -54,7 +54,7 @@ static PowerStatus power_demo_status(unsigned scenario) {
     if(scenario==8) {status.control_error=true;return status;}
     status.available=status.adc_valid=status.battery_voltage_valid=status.system_voltage_valid=true;
     status.source=PowerSource::Battery;status.voltage_is_battery=true;
-    status.bat_mv=3904;status.system_mv=3904;status.charge=ChargeState::Idle;status.charge_inhibited=true;
+    status.bat_mv=3840;status.system_mv=3840;status.charge=ChargeState::Idle;status.charge_inhibited=true;
     if(scenario==2) status.bat_mv=status.system_mv=3444;
     if(scenario>=3) {
         status.source=PowerSource::Usb;status.voltage_is_battery=false;
@@ -69,6 +69,8 @@ static PowerStatus power_demo_status(unsigned scenario) {
     // seconds or inject Low directly, so the demo exercises real policy.
     for(std::uint32_t elapsed=0;elapsed<=10000;elapsed+=1000) monitor.update(status,elapsed);
     status.battery_warning=monitor.warning();
+    status.battery_percent_valid=monitor.estimate_valid();
+    status.battery_percent=monitor.estimated_percent();
     return status;
 }
 
@@ -128,9 +130,36 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     screenshot("build/ui_power_low_header.bmp");
     backend.power=power_demo_status(1);ui.refresh();
     require(lv_obj_get_style_text_color(ui.control("power_header"),LV_PART_MAIN).full==lv_color_hex(0xF8EDF2).full,"normal header clears warning color");
+    require(std::string(lv_label_get_text(ui.control("power_header")))=="~55%","approximate battery header from monitor");
+    screenshot("build/ui_power_percent_header.bmp");
+    ui.show(UiScreen::Power);ui.refresh();pump(20);
+    require(std::string(lv_label_get_text(ui.control("power_bat"))).find("~55%")!=std::string::npos,"power page shows estimate with voltage");
+    require(std::string(lv_label_get_text(ui.control("power_note"))).find("Оценка по напряжению")!=std::string::npos,"percentage has explicit estimate note");
+    screenshot("build/ui_power_percent.bmp");
+    backend.power.battery_percent=100;ui.show(UiScreen::Viewfinder);ui.refresh();pump(20);
+    require(std::string(lv_label_get_text(ui.control("power_header")))=="~100%","full estimate remains approximate");
+    auto* percent_label=ui.control("power_header");lv_obj_update_layout(percent_label);lv_point_t percent_size{};
+    lv_txt_get_size(&percent_size,lv_label_get_text(percent_label),lv_obj_get_style_text_font(percent_label,LV_PART_MAIN),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+    std::cout<<"POWER percent header width: "<<percent_size.x<<" / "<<lv_obj_get_width(percent_label)<<'\n';
+    require(percent_size.x<=lv_obj_get_width(percent_label),"100 percent fits header");
+    screenshot("build/ui_power_percent_full.bmp");
+    backend.power.source=PowerSource::Usb;ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("power_header")))=="USB","USB clears an old estimate even if backend leaves it marked valid");
+    ui.show(UiScreen::Power);ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("power_bat"))).find('%')==std::string::npos,"USB page clears old percentage");
+    backend.power=power_demo_status(1);backend.power.available=false;ui.show(UiScreen::Viewfinder);ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("power_header")))=="--","stale telemetry clears estimate");
+    backend.power=power_demo_status(1);backend.power.adc_valid=false;ui.show(UiScreen::Viewfinder);ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("power_header"))).find('%')==std::string::npos,"nonfresh ADC suppresses remembered percentage");
     ui.show(UiScreen::Power);backend.power=power_demo_status(6);ui.refresh();pump(20);
     require(std::string(lv_label_get_text(ui.control("power_charge")))==power_charge_text(ChargeState::Fault),"fault outranks hold");
     require(std::string(lv_label_get_text(ui.control("power_note"))).find("Ошибка зарядника")!=std::string::npos,"fault note outranks profile notice");
+    backend.power.battery_percent_valid=true;backend.power.battery_percent=55;
+    backend.power.source=PowerSource::Battery;backend.power.voltage_is_battery=true;backend.power.usb_voltage_valid=false;ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("power_bat"))).find('%')==std::string::npos,"current fault suppresses stale percentage");
+    ui.show(UiScreen::Viewfinder);ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("power_header")))=="!","current fault replaces header percentage");
+    ui.show(UiScreen::Power);ui.refresh();
     screenshot("build/ui_power_fault.bmp");
     backend.power=power_demo_status(4);ui.refresh();pump(20);
     require(std::string(lv_label_get_text(ui.control("power_charge"))).find("Ток: 250 мА")!=std::string::npos,"valid measured charging current shown");
