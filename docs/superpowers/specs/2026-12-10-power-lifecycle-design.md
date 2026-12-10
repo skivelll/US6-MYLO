@@ -10,9 +10,16 @@ No charging settings were changed or charging enabled by receiving that text.
 The existing board already contains SY6970; a second charger is unnecessary.
 
 User wants to operate the camera without opening the enclosure and avoid
-discharge while unused. Also reports two board buttons described as power
-on/off, but cannot read the markings. The identity of the currently inactive
-button is unresolved; request a close photograph before assigning its role.
+discharge while unused. On10December user supplied a photograph with blue
+marking at RESET and green marking at presumed BOOT. The photograph alone does
+not prove the green button's electrical identity; GPIO0 response still needs
+a controlled input check.
+No further button photograph or label reading is requested.
+
+User EXPLICITLY REJECTED any enclosure change, new opening, external actuator,
+or external access to SW4. This supersedes the earlier mechanical proposal.
+Keep the existing case and shutter operation. Investigate BOOT-only software
+off/wake; do not claim complete electrical disconnection or zero storage drain.
 
 ## Verified constraints
 
@@ -35,20 +42,33 @@ button is unresolved; request a close photograph before assigning its role.
 - Regulators, touch, camera supplies and PMU can retain residual drain. No
   whole-device standby-current or storage-duration measurement exists.
 
-## Selected first implementation approach (not yet implemented)
+## BOOT-only target and first verification (not yet implemented)
 
-Use monitored standby before enabling deep sleep. It keeps power_tick running
+Target: dedicated BOOT/GPIO0 long press requests orderly software off, then
+deep sleep with a verified BOOT wake path. GPIO0 is RTC-capable, but is also a
+strapping input. Preserve ROM download recovery and test wake/release handling
+before relying on this as the only accessible power control.
+
+Physical-access condition: a software assignment does not make an internal
+BOOT button accessible through a closed case. The existing printed shutter
+actuator reaches GPIO17, not necessarily BOOT. If BOOT is inaccessible, BOOT-only
+control cannot satisfy closed-case operation. Using long press on the existing
+external shutter while preserving short-press capture is a software-only
+alternative; do not declare physical BOOT access established by the new photo.
+
+Use monitored standby for initial peripheral/input verification. It keeps power_tick running
 at the existing250ms cadence while disabling the expensive peripheral loads.
 This preserves charge-hold supervision during initial power development.
 
 - After60s idle dim the backlight; after120s request standby. Timers are an
   implementation choice and need user-experience verification, not agreed cell
   limits. Disable automatic standby in diagnostics builds.
-- Short application-button press captures on RELEASE, so long press does not
-  accidentally create a photo. Hold2s requests standby; show a release prompt,
-  enter after debounced release. Wake press is consumed until release.
-- If the spare button proves to be BOOT, evaluate it as a dedicated standby
-  control; if RST, retain reset behavior and use the application button.
+- Preserve GPIO17 shutter behavior. Dedicated BOOT hold2s requests software off;
+  show a release prompt, enter after debounced release. Wake press is consumed
+  until release, so it does not immediately re-enter sleep. RESET stays reset.
+- First verify the green-marked button pulls GPIO0 low in the running app.
+  No pin is driven as an output. A BOOT held during hardware reset/power-up can
+  select download mode; include recovery and accidental-press handling.
 - Never enter standby while recording/capturing, owning USB MSC, transferring
   Wi-Fi files, playing/queuing audio, or when power hold is stale/unverified.
   Reject the request explicitly; do not perform delayed unexpected shutdown.
@@ -59,14 +79,21 @@ This preserves charge-hold supervision during initial power development.
 - Deep sleep is a later measured optimization with verified GPIO wake/hold,
   button-release handling, touch recovery and PMU behavior on USB insertion.
 
-For storage use the existing SW4 through an EXTERNAL MECHANICAL actuator or
-accessible recessed slot in the enclosure. No extra switching electronics are
-needed. The reviewed R4.2 source has explicit USB/SD cuts and service access;
-it does not establish a verified external SW4 actuator. Add/verify that feature
-against the actual assembled board before declaring the case ready. Existing
-STLs were not modified in this design step. Measure residual battery drain in
-standby and storage-off with suitable instrumentation before claiming battery
-life. Do not instruct a novice to insert a meter in series without an isolated
+No exterior SW4 control will be designed or added. Existing CAD/STLs remain
+unchanged by this work. The hidden switch is not the normal storage workflow.
+With software-only off, standby leakage plus battery self-discharge can drain
+the pack during storage. Deep sleep cannot stop peripheral/PMU leakage. A
+software low-voltage response is useful but cannot eliminate ongoing leakage
+after the MCU sleeps. The pack protection threshold/behavior is unverified.
+If voltage becomes too low to boot, USB charging/recovery will be required;
+its behavior is a separate charging acceptance test, not established now.
+
+Measure residual battery drain of the WHOLE BOARD using suitable instrumentation
+before specifying storage duration. Illustrative upper-bound arithmetic only
+for a nominal full1000mAh pack: at1mA about1000h/42days, at5mA about200h/8days,
+at10mA about100h/4days. These are NOT measured device currents or predicted
+autonomy and omit self-discharge, usable-capacity limits and temperature.
+Do not instruct a novice to insert a meter in series without an isolated
 measurement adapter and correct fused range.
 
 ## Alternatives and deferred work
@@ -74,8 +101,9 @@ measurement adapter and correct fused range.
 Deep sleep alone cannot guarantee negligible full-board current and suspends
 charge supervision. PMU shipping-off alone loses ordinary-button wake. A new
 power latch or /QON circuit could improve storage/wake, but entails hardware
-redesign. Mechanical access plus monitored standby is the least intrusive
-first solution for this prototype.
+redesign, which is outside the current constraint of an unchanged case and
+existing buttons. Mechanical switch access was rejected by the user and is
+not an active fallback proposal.
 
 Charging remains a separate task: software charge-profile support, readback,
 fault handling, controlled observation, and residual POR/default behavior must
@@ -86,6 +114,8 @@ Sources:
 - V1.2 local schematic: E:/US6CAM/us6-cam/references/manufacturer/project/T-CameraPlus-S3_V1.2_20240417.pdf
 - https://wiki.lilygo.cc/datasheet/AN_SY6970.pdf
 - https://docs.espressif.com/projects/esp-idf/en/v4.4.6/esp32s3/api-reference/system/sleep_modes.html
+- https://docs.espressif.com/projects/esp-idf/en/v4.4.6/esp32s3/api-reference/peripherals/gpio.html
+- https://docs.espressif.com/projects/esptool/en/release-v4/esp32s3/advanced-topics/boot-mode-selection.html
 - Pinned firmware/board_pins.h, src/power_control.cpp and Arduino_ST7789.cpp.
 
 Independent read-only hardware and lifecycle reviews confirmed the /QON,
