@@ -14,7 +14,7 @@
     "audio_error": 0,
     "wifi_mode_after_test": 0,
     "latest_change": "Low-voltage advisory and approximate generic-OCV percentage with10s directional stability",
-    "latest_validation": "Uploaded with flash hash verification; COM5 fresh ADC, charge hold, USB4900mV, currentfault00, UI confirmed by user; percentage correctly unavailable on USB with battery unplugged",
+    "latest_validation": "Uploaded with flash hash verification; COM5 fresh ADC, charge hold, USB4900mV, currentfault00, UI confirmed by user; percentage correctly unavailable on USB with battery unplugged; separate battery-only startup: user confirmed3840mV and~55%; display verified, capacity uncalibrated",
     "boot_id": "aae3e89b"
   },
   "prepared_main": {
@@ -76,7 +76,7 @@
       "return_to_USB_mV": 5000,
       "cell_voltage_multimeter_calibration": "sanity comparison only: board3840mV underload, meter3860mV on unplugged pack; no offset; calibration pending",
       "switching_without_MCU_restart": "pending boot_id/uptime verification",
-      "battery_percentage": "approximate generic-OCV software installed; USB/no battery correctly hides estimate; battery-only display check pending; capacity uncalibrated",
+      "battery_percentage": "installed approximate generic-OCV display confirmed by user:3840mV,~55%, battery-only; actual SOC and capacity uncalibrated",
       "battery_temperature": "not measured; NTC fixed divider",
       "fault_history_hex": "08",
       "fault_current_hex": "00",
@@ -132,7 +132,7 @@
       "physical_releases": 1
     },
     "battery_indication": {
-      "scope": "installed; USB runtime and user UI verified; standalone battery percentage test pending",
+      "scope": "installed; USB Serial and UI verified; separate battery-only approximate-percentage display verified by user",
       "low_threshold_mV": 3500,
       "low_delay_ms": 10000,
       "recovery_threshold_mV": 3650,
@@ -144,8 +144,18 @@
       "charger_profile_changed": false,
       "UI_self_test": "passed",
       "demo_scenarios": 8,
-      "hardware_validation": "USB-only fresh ADC/hold and no percentage verified; standalone battery percentage observation requested",
-      "percentage_method": "provisional generic ADIAN4189 OCV curve, nearest5%,10s directional window; no measured capacity"
+      "hardware_validation": "USB fresh ADC/hold and hidden percent verified by Serial; separate battery-only startup3840mV/~55% verified by user; capacity accuracy unverified",
+      "percentage_method": "provisional generic ADIAN4189 OCV curve, nearest5%,10s directional window; no measured capacity",
+      "standalone_battery_observation": {
+        "date": "2026-12-10",
+        "evidence": "user observation following standalone battery start instructions",
+        "USB_connected": false,
+        "battery_mV_displayed": 3840,
+        "approximate_percent_displayed": 55,
+        "display_verified": true,
+        "capacity_calibrated": false,
+        "USB_reconnect_without_reset_tested": false
+      }
     }
   },
   "limitations": {
