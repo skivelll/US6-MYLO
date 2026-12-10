@@ -155,6 +155,21 @@
         "display_verified": true,
         "capacity_calibrated": false,
         "USB_reconnect_without_reset_tested": false
+      },
+      "ten_minute_observation": {
+        "date": "2026-12-10",
+        "evidence": "user-reported display after requested10-minute battery-only interval",
+        "elapsed_minutes_reported": 10,
+        "USB_connected": false,
+        "start_battery_mV_displayed": 3840,
+        "end_battery_mV_displayed": 3840,
+        "start_approximate_percent": 55,
+        "end_approximate_percent": 55,
+        "touch_response_after_interval": "awaiting user report",
+        "battery_warmth_after_interval": "awaiting user report",
+        "continuous_fresh_ADC_independently_verified": false,
+        "capacity_or_full_runtime_estimated": false,
+        "USB_reconnect_without_reset_tested": false
       }
     }
   },
