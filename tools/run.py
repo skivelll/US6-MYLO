@@ -17,6 +17,7 @@ SOURCES = {
     "power": ["src/power.cpp"],
     "power_control": ["src/power_control.cpp", "src/power.cpp"],
     "battery_monitor": ["src/battery_monitor.cpp"],
+    "boot_button": ["src/boot_button.cpp"],
     "usb_link": ["src/usb_link.cpp"],
     "diagnostic_buffer": [],
     "focus_gate": [],

@@ -51,6 +51,15 @@ PowerStatus power_status() {
     status.battery_percent_valid=battery_monitor.estimate_valid();
     status.battery_percent=battery_monitor.estimated_percent();return status;
 }
+bool power_verify_sleep_hold() {
+    const auto status=power_status();
+    if(!status.available||!status.adc_valid||status.control_error||!status.charge_inhibited||
+       (status.faults_valid&&status.fault_current))return false;
+    std::uint8_t identity=0,config=0,timer=0;
+    return wire_bus.read(0x14,identity) && (identity&0x38)==0x08 &&
+        wire_bus.read(0x03,config) && !(config&0x10) &&
+        wire_bus.read(0x07,timer) && !(timer&0x30);
+}
 void power_log_status() {
     const auto now=millis();const auto raw=control.registers(now);const auto status=power_status();
     Diagnostics.printf("POWER_RUNTIME boot_id=%08lx uptime_ms=%lu reset_reason=%u\n",static_cast<unsigned long>(boot_id),static_cast<unsigned long>(now),unsigned(esp_reset_reason()));

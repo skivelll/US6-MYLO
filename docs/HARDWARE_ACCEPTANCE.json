@@ -3,8 +3,8 @@
   "stage": "working hardware prototype; partial acceptance",
   "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
   "installed_main": {
-    "sha256": "c4e5d5ae8aef167601ceedbbb5f337b85230651242f57a07bdf930454507fc9a",
-    "bytes": 1424608,
+    "sha256": "e0f69d96dfd999ca3b7f797ff6ffea6edcbbd7ff1a1b57f6510fb4b36a7cb4a9",
+    "bytes": 1438992,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -13,20 +13,20 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "Low-voltage advisory and approximate generic-OCV percentage with10s directional stability",
-    "latest_validation": "Uploaded with flash hash verification; COM5 fresh ADC, charge hold, USB4900mV, currentfault00, UI confirmed by user; percentage correctly unavailable on USB with battery unplugged; separate battery-only startup: user confirmed3840mV and~55%; display verified, capacity uncalibrated",
-    "boot_id": "aae3e89b"
+    "latest_change": "BOOT GPIO0 verified; hold2s/release deep sleep, GPIO0EXT0 wake; peripheral quiesce and retained clock flags",
+    "latest_validation": "Flash hash verified; runtime camera1 fresh ADC hold1 currentfault00; user confirmed screen dark after BOOT hold; wake verification pending",
+    "boot_id": "16f4a44c"
   },
   "prepared_main": {
     "date": "2026-12-10",
-    "sha256": "c4e5d5ae8aef167601ceedbbb5f337b85230651242f57a07bdf930454507fc9a",
-    "bytes": 1424608,
+    "sha256": "e0f69d96dfd999ca3b7f797ff6ffea6edcbbd7ff1a1b57f6510fb4b36a7cb4a9",
+    "bytes": 1438992,
     "installed": true,
-    "changes_after_installed_image": "none; prepared and installed images match",
-    "validation": "110 host tests, LVGL self-test and both firmware targets passed; uploaded with flash hash verification, runtime reply and user UI confirmation"
+    "changes_after_installed_image": "none; current installed image matches",
+    "validation": "120 host tests, existing LVGL UI regression, both PIO targets passed; reviewed and uploaded; sleep observed, wake pending"
   },
   "validation": {
-    "host_tests_passed": 110,
+    "host_tests_passed": 120,
     "usb_reconnect_experiment": {
       "previous_trial": "USB power/UI returned, CDC failed; Windows descriptor failure code43; old boot marker unavailable, no-reset continuity inconclusive",
       "user_report": "same PC also needed RST after reconnecting another ESP; host-only cause not established",
@@ -174,6 +174,26 @@
         "numeric_battery_temperature_measured": false
       },
       "next_step": "obtain exact purchase listing/datasheet for LSA503450, then validate charge profile; charge remains inhibited"
+    },
+    "boot_sleep": {
+      "green_button_GPIO0_verified": true,
+      "press_release_probe_log": "E:/US6CAM/hardware/power_20261209/boot_sleep_probe_20261210/serial.log",
+      "debounce_ms": 35,
+      "hold_ms": 2000,
+      "entry_after_release": true,
+      "startup_press_consumed": true,
+      "peripheral_shutdown_implemented": true,
+      "EXT0_GPIO0_configured": true,
+      "case_changed": false,
+      "shutter_GPIO17_changed": false,
+      "charger_profile_changed": false,
+      "user_screen_off_confirmed": true,
+      "USB_port_disappeared": true,
+      "wake_verification": "pending user and Serial",
+      "standby_current_measured": false,
+      "clock_restore_hardware_verified": false,
+      "USB_reconnect_regression_acceptance": "deferred previous issue retained",
+      "battery_setup": "pack remains connected and switchON by user preference; no further fragile JST cycling"
     }
   },
   "limitations": {
@@ -183,8 +203,8 @@
     "antenna_range_gain": "not measured"
   },
   "previous_installed_main": {
-    "sha256": "c44a1b0cd322cf1e31a9ed17a36755c0f1ce5836a44d01b3152d6f640c57de08",
-    "bytes": 1422752,
+    "sha256": "c4e5d5ae8aef167601ceedbbb5f337b85230651242f57a07bdf930454507fc9a",
+    "bytes": 1424608,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -193,7 +213,8 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "V2 USB recovery only after power return, with bounded diagnostic buffer and sole CDC writer",
-    "latest_validation": "V2 battery UI responsive per user, but boot changed3d86de53 to1167e82d with reset_reason9/BROWNOUT; no-reset acceptance failed; board fully disconnected; investigation deferred by user until recurrence"
+    "latest_change": "Low-voltage advisory and approximate generic-OCV percentage with10s directional stability",
+    "latest_validation": "Uploaded with flash hash verification; COM5 fresh ADC, charge hold, USB4900mV, currentfault00, UI confirmed by user; percentage correctly unavailable on USB with battery unplugged; separate battery-only startup: user confirmed3840mV and~55%; display verified, capacity uncalibrated",
+    "boot_id": "aae3e89b"
   }
 }

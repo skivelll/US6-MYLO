@@ -17,9 +17,23 @@ constexpr std::int16_t sine[]{0,12539,23170,30273,32767,30273,23170,12539,
                              0,-12539,-23170,-30273,-32767,-30273,-23170,-12539};
 struct Request {unsigned milliseconds;int peak;bool diagnostic;};
 QueueHandle_t requests=nullptr;
+TaskHandle_t worker_task=nullptr;
+BaseType_t worker_core=0;
+bool driver_installed=false; // protected by lifecycle
 std::atomic<bool> ready{false}, busy{false};
+// Includes queued and dequeued requests, including the dequeue -> busy gap.
+std::atomic<unsigned> outstanding{0};
 std::atomic<int> last_error{ESP_OK};
-std::atomic_flag initializing=ATOMIC_FLAG_INIT;
+std::atomic_flag lifecycle=ATOMIC_FLAG_INIT;
+struct LifecycleGuard {
+    bool acquired=!lifecycle.test_and_set();
+    ~LifecycleGuard(){if(acquired)lifecycle.clear();}
+};
+
+void disable_amplifier() {
+    digitalWrite(MP34DT05TR_MAX98357_EN,HIGH);
+    pinMode(MP34DT05TR_MAX98357_EN,OUTPUT);
+}
 
 void report_error(const char* operation,esp_err_t error) {
     last_error=error;
@@ -76,21 +90,34 @@ void worker(void*) {
                       ok,request.diagnostic,unsigned(pcm_bytes),frames*4,unsigned(tail_bytes),
                       (unsigned long)(millis()-started),last_error.load());
         busy=false;
+        // No driver/log work after this publication. With zero outstanding
+        // requests and enqueue excluded, this task can only block on receive.
+        outstanding.fetch_sub(1);
     }
 }
 
 bool enqueue(Request request) {
+    LifecycleGuard guard;
+    if(!guard.acquired){Diagnostics.println("AUDIO rejected transitioning");return false;}
     if(!ready.load()){Diagnostics.println("AUDIO rejected not_ready");return false;}
-    if(xQueueSend(requests,&request,0)!=pdTRUE){Diagnostics.println("AUDIO rejected queue_full");return false;}
+    outstanding.fetch_add(1);
+    if(xQueueSend(requests,&request,0)!=pdTRUE){outstanding.fetch_sub(1);Diagnostics.println("AUDIO rejected queue_full");return false;}
     return true;
 }
 } // namespace
 
 bool audio_begin() {
+    LifecycleGuard guard;
+    if(!guard.acquired){Diagnostics.println("AUDIO begin already_transitioning");return false;}
     if(ready.load())return true;
-    if(initializing.test_and_set()){Diagnostics.println("AUDIO begin already_in_progress");return false;}
-    struct InitializationGuard {~InitializationGuard(){initializing.clear();}} guard;
-    if(ready.load())return true;
+    // A failed shutdown may leave an installed driver. Retry its cleanup
+    // before installing again; never make a second owner for I2S1.
+    if(driver_installed) {
+        const auto cleanup=i2s_driver_uninstall(port);
+        if(cleanup!=ESP_OK){report_error("retry_uninstall",cleanup);disable_amplifier();return false;}
+        driver_installed=false;
+    }
+    struct FailedBeginGuard {~FailedBeginGuard(){if(!ready.load())disable_amplifier();}} failed_begin;
     // V1.2 Q4 pulls MAX98357 SD_MODE up when this shared P-MOS gate is LOW.
     // HIGH shuts down the amplifier even though I2S writes still succeed.
     digitalWrite(MP34DT05TR_MAX98357_EN,LOW);pinMode(MP34DT05TR_MAX98357_EN,OUTPUT);
@@ -102,17 +129,19 @@ bool audio_begin() {
     config.dma_buf_count=2;config.dma_buf_len=256;config.tx_desc_auto_clear=true;
     auto error=i2s_driver_install(port,&config,0,nullptr);
     if(error!=ESP_OK){report_error("install",error);return false;}
+    driver_installed=true;
     i2s_pin_config_t pins{};
     pins.mck_io_num=I2S_PIN_NO_CHANGE;pins.bck_io_num=MAX98357A_BCLK;
     pins.ws_io_num=MAX98357A_LRCLK;pins.data_out_num=MAX98357A_DATA;pins.data_in_num=I2S_PIN_NO_CHANGE;
     error=i2s_set_pin(port,&pins);
     if(error==ESP_OK)error=i2s_zero_dma_buffer(port);
-    if(error!=ESP_OK){report_error("pins_or_initial_clear",error);i2s_driver_uninstall(port);return false;}
+    if(error!=ESP_OK){report_error("pins_or_initial_clear",error);if(i2s_driver_uninstall(port)==ESP_OK)driver_installed=false;return false;}
     requests=xQueueCreate(2,sizeof(Request));
-    if(!requests){report_error("queue",ESP_ERR_NO_MEM);i2s_driver_uninstall(port);return false;}
-    if(xTaskCreate(worker,"mylo_audio",3072,nullptr,1,nullptr)!=pdPASS){
+    if(!requests){report_error("queue",ESP_ERR_NO_MEM);if(i2s_driver_uninstall(port)==ESP_OK)driver_installed=false;return false;}
+    worker_core=xPortGetCoreID();
+    if(xTaskCreatePinnedToCore(worker,"mylo_audio",3072,nullptr,1,&worker_task,worker_core)!=pdPASS){
         report_error("task",ESP_ERR_NO_MEM);vQueueDelete(requests);requests=nullptr;
-        i2s_driver_uninstall(port);return false;
+        worker_task=nullptr;if(i2s_driver_uninstall(port)==ESP_OK)driver_installed=false;return false;
     }
     ready=true;last_error=ESP_OK;
     Diagnostics.println("AUDIO ready I2S1 BCLK=41 LRCLK=42 DATA=39 EN=18 active_low=1 stereo_16bit_16000");
@@ -124,6 +153,35 @@ bool audio_play_success(std::uint8_t volume,bool muted) {
 }
 bool audio_play_diagnostic() {return enqueue({240,4096,true});}
 bool audio_ready() {return ready.load();}
-bool audio_busy() {return ready.load() && (busy.load() || uxQueueMessagesWaiting(requests)>0);}
+bool audio_busy() {return outstanding.load()!=0;}
 int audio_last_error() {return last_error.load();}
+bool audio_prepare_sleep() {
+    LifecycleGuard guard;
+    if(!guard.acquired)return false;
+    // Refuse active/queued work without waiting or changing readiness. The
+    // count increments before enqueue, so a dequeue cannot hide active work.
+    if(outstanding.load()!=0 || busy.load())return false;
+    // Same-core idle worker cannot run concurrently with queue destruction.
+    if(worker_task && worker_core!=xPortGetCoreID())return false;
+    if(worker_task && worker_task==xTaskGetCurrentTaskHandle())return false;
+    ready=false;
+    if(worker_task) {
+        // The worker has completed every I2S/log call and can only receive
+        // from an empty queue. Park it before deleting any resources it uses.
+        vTaskSuspend(worker_task);
+        vTaskDelete(worker_task);worker_task=nullptr;
+    }
+    if(requests){vQueueDelete(requests);requests=nullptr;}
+    bool ok=true;
+    if(driver_installed) {
+        const auto stopped=i2s_stop(port);
+        if(stopped!=ESP_OK){report_error("sleep_stop",stopped);ok=false;}
+        const auto uninstalled=i2s_driver_uninstall(port);
+        if(uninstalled!=ESP_OK){report_error("sleep_uninstall",uninstalled);ok=false;}
+        else driver_installed=false;
+    }
+    disable_amplifier();
+    if(ok)last_error=ESP_OK;
+    return ok;
+}
 } // namespace mylo::board

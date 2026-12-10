@@ -25,12 +25,14 @@
 #include "board_power.h"
 #include "board_usb.h"
 #include "board_diagnostics.h"
+#include "board_sleep.h"
 #include "af/ESP32_OV5640_AF.h"
 #include "mylo/capture.hpp"
 #include "mylo/device_ui.hpp"
 #include "mylo/images.hpp"
 #include "mylo/transfer.hpp"
 #include "mylo/focus_gate.hpp"
+#include "mylo/boot_button.hpp"
 #ifndef MYLO_DIAGNOSTICS
 #define MYLO_DIAGNOSTICS 0
 #endif
@@ -65,6 +67,9 @@ FocusGate focus_gate;
 std::string message = "Запуск";
 std::uint32_t last_tick = 0;
 std::uint32_t button_presses=0,button_releases=0;
+std::uint32_t boot_presses=0,boot_releases=0;
+BootButton boot_button;
+board::SleepWake sleep_wake;
 bool clock_set = false;
 bool date_needs_setting = false;
 static Image decoded;
@@ -244,7 +249,7 @@ public:
         int y,m,d,h,minute,n=0;
         if(sscanf(text.c_str(),"%d-%d-%d %d:%d%n",&y,&m,&d,&h,&minute,&n)!=5 || n!=int(text.size()) || !valid_date({y,m,d}) || h<0 || h>23 || minute<0 || minute>59)return false;
         tm value{};value.tm_year=y-1900;value.tm_mon=m-1;value.tm_mday=d;value.tm_hour=h;value.tm_min=minute;
-        timeval tv{mktime(&value),0};if(settimeofday(&tv,nullptr)!=0)return false;clock_set=true;return true;
+        timeval tv{mktime(&value),0};if(settimeofday(&tv,nullptr)!=0)return false;clock_set=true;date_needs_setting=false;return true;
     }
     bool date_time_valid() override {return clock_set;}
     std::vector<UiPhoto> photos(std::uint32_t before=1000000,std::size_t limit=3) override {
@@ -316,6 +321,74 @@ public:
     PowerStatus power_status() override {return board::power_status();}
 } backend;
 DeviceUi device_ui(backend);
+
+const char* sleep_block_reason() {
+    if(transfer_mode!=Transfer::None)return "transfer_active";
+    if(board::wifi_scan_active())return "wifi_scan";
+    const auto state=capture_controller.state();
+    if(held_frame||state==CaptureState::Focusing||state==CaptureState::Capturing||state==CaptureState::Saving)
+        return "capture_active";
+    if(board::audio_busy())return "audio_active";
+#if MYLO_DIAGNOSTICS
+    if(diagnostic_focus_active)return "focus_probe";
+#endif
+    const auto power=board::power_status();
+    if(!power.available||!power.adc_valid||power.control_error||!power.charge_inhibited||
+       power.source==PowerSource::Unknown||(power.faults_valid&&power.fault_current))return "power_unverified";
+    return nullptr;
+}
+void drain_sleep_log() {
+    const auto power=board::power_status();
+    if(power.available&&power.source==PowerSource::Usb&&board::usb_link_attached())
+        board::Diagnostics.tick();
+}
+void request_boot_sleep() {
+    const auto blocked=sleep_block_reason();
+    if(blocked || digitalRead(0)==LOW || !board::power_verify_sleep_hold()) {
+        board::Diagnostics.printf("BOOT_SLEEP rejected reason=%s\n",blocked?blocked:"power_or_button");
+        message="Сон не выполнен: устройство занято";return;
+    }
+    if(!board::sleep_arm_boot()) {
+        board::Diagnostics.println("BOOT_SLEEP rejected reason=wakeup_config");
+        message="Не удалось настроить пробуждение";return;
+    }
+    if(!board::audio_prepare_sleep()) {
+        board::sleep_cancel_boot();board::audio_begin();
+        board::Diagnostics.println("BOOT_SLEEP rejected reason=audio_shutdown");
+        message="Не удалось остановить звук";return;
+    }
+    if(!board::power_verify_sleep_hold()) {
+        board::sleep_cancel_boot();board::audio_begin();
+        board::Diagnostics.println("BOOT_SLEEP rejected reason=hold_changed");
+        message="Проверка питания: сон отменён";return;
+    }
+    // All rejections above leave display/camera/storage available. Past this
+    // point an unexpected driver failure restarts instead of leaving dead UI.
+    board::Diagnostics.println("BOOT_SLEEP preparing ext0_gpio=0 released=1 hold_verified=1 charge_profile_changed=0");
+    if(WiFi.getMode()!=WIFI_OFF&&!WiFi.mode(WIFI_OFF)) {
+        board::sleep_cancel_boot();board::audio_begin();message="Не удалось выключить Wi-Fi";return;
+    }
+    server.stop();msc.mediaPresent(false);
+    bool camera_stopped=true;
+    if(camera_ok)camera_stopped=esp_camera_deinit()==ESP_OK;
+    camera_ok=false;autofocus_ok=false;
+    if(!camera_stopped) {
+        board::sleep_cancel_boot();board::Diagnostics.println("BOOT_SLEEP abort_restart reason=camera_deinit");
+        board::sleep_note_abort(board::SleepAbort::CameraDeinit);
+        drain_sleep_log();ESP.restart();return;
+    }
+    digitalWrite(PWDN_GPIO_NUM,HIGH);pinMode(PWDN_GPIO_NUM,OUTPUT);
+    {BusLock lock;if(sd_ok)card.end();sd_ok=false;ledcWrite(2,0);display->displayOff();}
+    ledcDetachPin(LCD_BL);digitalWrite(LCD_BL,LOW);pinMode(LCD_BL,OUTPUT);
+    board::Diagnostics.printf("BOOT_SLEEP enter ext0_gpio=0 clock_valid=%d date_needs_setting=%d\n",clock_set,date_needs_setting);
+    // Bounded queue drain only; never wait for a disconnected USB host.
+    for(unsigned i=0;i<4;++i)drain_sleep_log();
+    if(!board::sleep_enter(clock_set,date_needs_setting)) {
+        board::sleep_cancel_boot();board::Diagnostics.println("BOOT_SLEEP abort_restart reason=pin_hold");
+        board::sleep_note_abort(board::SleepAbort::PinHold);
+        drain_sleep_log();ESP.restart();
+    }
+}
 
 bool BoardBackend::start_transfer(bool usb) {
     if(transfer_mode!=Transfer::None){message="Передача уже запущена";return false;}
@@ -404,7 +477,10 @@ void setup_web() {
     server.onNotFound([]{server.send(404);});
 }
 void setup() {
+    sleep_wake=board::sleep_restore();
+    clock_set=sleep_wake.clock_valid;date_needs_setting=sleep_wake.date_needs_setting;
     board::Diagnostics.begin(115200);bus_mutex=xSemaphoreCreateMutex();
+    pinMode(0,INPUT_PULLUP);
     pinMode(KEY1,INPUT_PULLUP);pinMode(AP1511B_FBC,OUTPUT);digitalWrite(AP1511B_FBC,LOW);
     pinMode(LCD_BL,OUTPUT);ledcSetup(2,20000,8);ledcAttachPin(LCD_BL,2);ledcWrite(2,160);
     Wire.begin(IIC_SDA,IIC_SCL);board::power_begin();SPI.begin(SPI_SCLK,SPI_MISO,SPI_MOSI);
@@ -443,11 +519,24 @@ void setup() {
     };lv_indev_drv_register(&input);
     message=camera_ok?(sd_ok?"Готово":"Нет карты SD"):"OV5640 не найдена";
     if(date_needs_setting)message+=" / задайте дату для штампа";
+    if(sleep_wake.abort_reason!=board::SleepAbort::None)message="Сон отменён: выполнен перезапуск";
     device_ui.create();last_tick=millis();
+    boot_button.begin(millis(),digitalRead(0)==LOW);
+    board::Diagnostics.printf("BOOT_SLEEP startup reset_reason=%lu wakeup_cause=%lu ext0_wakeup=%d sequence=%lu clock_valid=%d abort_reason=%lu sleep_enabled=1\n",(unsigned long)sleep_wake.reset_reason,(unsigned long)sleep_wake.wakeup_cause,sleep_wake.boot_wakeup,(unsigned long)sleep_wake.sequence,clock_set,(unsigned long)sleep_wake.abort_reason);
     board::Diagnostics.printf("MYLO V1.2 diagnostic=%d PSRAM=%u camera=%d AF=%d SD=%d rotation=%u camera_preview_rotation=90\n",bool(MYLO_DIAGNOSTICS),ESP.getPsramSize(),camera_ok,autofocus_ok,sd_ok,board::display_rotation);
 }
 void loop() {
     uint32_t now=millis(),elapsed=now-last_tick;last_tick=now;lv_tick_inc(elapsed);capture_controller.tick(elapsed);
+    bool sleep_requested=false;
+    const auto boot_event=boot_button.tick(now,digitalRead(0)==LOW,sleep_block_reason()==nullptr);
+    switch(boot_event) {
+        case BootButtonEvent::Pressed:++boot_presses;board::Diagnostics.printf("BOOT_INPUT gpio=0 down presses=%lu sleep_enabled=1\n",(unsigned long)boot_presses);break;
+        case BootButtonEvent::Released:++boot_releases;board::Diagnostics.printf("BOOT_INPUT gpio=0 up releases=%lu\n",(unsigned long)boot_releases);break;
+        case BootButtonEvent::HoldReady:message="Отпустите BOOT для сна";device_ui.show(UiScreen::Viewfinder);board::Diagnostics.println("BOOT_SLEEP hold_ready release_required=1");break;
+        case BootButtonEvent::SleepRequested:++boot_releases;sleep_requested=true;break;
+        case BootButtonEvent::Rejected:board::Diagnostics.printf("BOOT_SLEEP rejected reason=%s\n",sleep_block_reason()?sleep_block_reason():"gesture_was_busy");message="Сон недоступен: устройство занято";break;
+        default:break;
+    }
     static bool raw=true,stable=true;static uint32_t changed=0;
     bool pressed=digitalRead(KEY1);if(pressed!=raw){raw=pressed;changed=now;}
     if(now-changed>=35&&stable!=raw){stable=raw;
@@ -467,6 +556,8 @@ void loop() {
         if(MYLO_DIAGNOSTICS || input=='i'){
         switch(input) {
         case 'i':{
+            board::Diagnostics.printf("BOOT_INPUT gpio=0 level=%d presses=%lu releases=%lu sleep_enabled=1\n",digitalRead(0),(unsigned long)boot_presses,(unsigned long)boot_releases);
+            board::Diagnostics.printf("BOOT_SLEEP startup reset_reason=%lu wakeup_cause=%lu ext0_wakeup=%d sequence=%lu clock_valid=%d abort_reason=%lu\n",(unsigned long)sleep_wake.reset_reason,(unsigned long)sleep_wake.wakeup_cause,sleep_wake.boot_wakeup,(unsigned long)sleep_wake.sequence,clock_set,(unsigned long)sleep_wake.abort_reason);
             board::Diagnostics.printf("PSRAM=%u free=%u camera=%d AF=%d SD=%d state=%d rotation=%u camera_preview_rotation=90\n",ESP.getPsramSize(),ESP.getFreePsram(),camera_ok,autofocus_ok,sd_ok,int(capture_controller.state()),board::display_rotation);
             board::Diagnostics.printf("BOARD diagnostic=%d IO17_presses=%lu IO17_releases=%lu audio_ready=%d audio_busy=%d audio_error=%d\n",bool(MYLO_DIAGNOSTICS),(unsigned long)button_presses,(unsigned long)button_releases,board::audio_ready(),board::audio_busy(),board::audio_last_error());
             board::wifi_log_status();
@@ -517,5 +608,7 @@ void loop() {
         case CommandKind::SuccessSound:success_tone(backend.settings());break;
     }
     if(capture_controller.state()==CaptureState::FocusFailed)message="Нет фокуса: повторите снимок";
-    lv_timer_handler();static uint32_t refreshed=0;if(now-refreshed>150){device_ui.refresh();refreshed=now;}delay(2);
+    lv_timer_handler();static uint32_t refreshed=0;if(now-refreshed>150){device_ui.refresh();refreshed=now;}
+    if(sleep_requested)request_boot_sleep();
+    delay(2);
 }

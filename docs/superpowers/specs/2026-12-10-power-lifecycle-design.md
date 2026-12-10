@@ -12,8 +12,8 @@ The existing board already contains SY6970; a second charger is unnecessary.
 User wants to operate the camera without opening the enclosure and avoid
 discharge while unused. On10December user supplied a photograph with blue
 marking at RESET and green marking at presumed BOOT. The photograph alone does
-not prove the green button's electrical identity; GPIO0 response still needs
-a controlled input check.
+did not prove the electrical identity alone. A read-only probe subsequently
+loggedGPIO0down/up after the user pressed that button, confirming BOOT.
 No further button photograph or label reading is requested.
 
 User EXPLICITLY REJECTED any enclosure change, new opening, external actuator,
@@ -42,7 +42,7 @@ off/wake; do not claim complete electrical disconnection or zero storage drain.
 - Regulators, touch, camera supplies and PMU can retain residual drain. No
   whole-device standby-current or storage-duration measurement exists.
 
-## BOOT-only target and first verification (not yet implemented)
+## BOOT-only implementation and verification
 
 Target: dedicated BOOT/GPIO0 long press requests orderly software off, then
 deep sleep with a verified BOOT wake path. GPIO0 is RTC-capable, but is also a
@@ -56,17 +56,16 @@ control cannot satisfy closed-case operation. Using long press on the existing
 external shutter while preserving short-press capture is a software-only
 alternative; do not declare physical BOOT access established by the new photo.
 
-Use monitored standby for initial peripheral/input verification. It keeps power_tick running
-at the existing250ms cadence while disabling the expensive peripheral loads.
-This preserves charge-hold supervision during initial power development.
+The user then explicitly authorized BOOT deep sleep and upload. A logging-only
+probe confirmedGPIO0 first; the final firmware now implements deep sleep.
+The earlier monitored-standby-first proposal is superseded for this task.
 
-- After60s idle dim the backlight; after120s request standby. Timers are an
-  implementation choice and need user-experience verification, not agreed cell
-  limits. Disable automatic standby in diagnostics builds.
+- This version is manual BOOT-only: no auto-dimming, automatic sleep or
+  GPIO17-shutter reassignment was introduced.
 - Preserve GPIO17 shutter behavior. Dedicated BOOT hold2s requests software off;
   show a release prompt, enter after debounced release. Wake press is consumed
   until release, so it does not immediately re-enter sleep. RESET stays reset.
-- First verify the green-marked button pulls GPIO0 low in the running app.
+- Probe verified the green-marked button pulls GPIO0 low in the running app.
   No pin is driven as an output. A BOOT held during hardware reset/power-up can
   select download mode; include recovery and accidental-press handling.
 - Never enter standby while recording/capturing, owning USB MSC, transferring
@@ -76,8 +75,9 @@ This preserves charge-hold supervision during initial power development.
   LOW and call ST7789 displayOff; stop audio safely and set shared EN18 HIGH;
   stop radios. Keep IR-cut16 stableLOW, touch in a recoverable state and PMU
   polling active. Reinitialize the affected peripherals on wake.
-- Deep sleep is a later measured optimization with verified GPIO wake/hold,
-  button-release handling, touch recovery and PMU behavior on USB insertion.
+- Deep sleep is implemented with RTC GPIO0 wake and release guards. Real
+  standby current, touch recovery after wake and PMU behavior on new USB
+  insertion while asleep are separate hardware acceptance observations.
 
 No exterior SW4 control will be designed or added. Existing CAD/STLs remain
 unchanged by this work. The hidden switch is not the normal storage workflow.
@@ -118,6 +118,8 @@ Sources:
 - https://docs.espressif.com/projects/esptool/en/release-v4/esp32s3/advanced-topics/boot-mode-selection.html
 - Pinned firmware/board_pins.h, src/power_control.cpp and Arduino_ST7789.cpp.
 
-Independent read-only hardware and lifecycle reviews confirmed the /QON,
-GPIO17, residual-drain and charge-supervision constraints. No firmware upload,
-new PMU write, sleep-current measurement or case modification was performed.
+Independent read-only hardware/lifecycle reviews confirmed the /QON, RTCwake,
+residual-drain and charge-supervision constraints. Probe and final firmware were
+uploaded with flash hash verification. Final imagee0f69d96...passed120hosttests
+andbothPIOtargets. User confirmed dark screen after hold; wake test is pending.
+No new PMU setting, sleep-current measurement or case modification was performed.

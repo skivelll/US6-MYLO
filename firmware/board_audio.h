@@ -10,4 +10,8 @@ bool audio_play_diagnostic();
 bool audio_ready();
 bool audio_busy();
 int audio_last_error();
+// Immediate refusal while work is active/queued or lifecycle is contended.
+// On success: worker/queue gone, I2S1 uninstalled, shared amp/mic GPIO18 HIGH.
+// audio_begin() restores audio if a later sleep-preparation step is aborted.
+bool audio_prepare_sleep();
 } // namespace mylo::board
