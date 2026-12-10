@@ -50,11 +50,12 @@ the earlier monitored-standby-first choice for the final implementation.
 - [x] Runhosttests, bothfirmwarebuilds, relevantUIregression; independent review.
 - [x] Preserve image/hash; uploadfinal; confirmfreshADC/hold and normalruntime.
 - [x] UserholdBOOT2s/release; confirm sleepentrylog and darkscreen.
-- [ ] UserpressBOOT/release; confirmEXT0/DEEPSLEEPboot and workingUI/touch.
+- [x] UserpressBOOT/release; confirmEXT0/DEEPSLEEPboot and workingUI/touch.
 - [x] Recordexact scope/limitations, sourcecommit and installed/preparedhashes.
 
 Current result: probeGPIO0down/up confirmed, finalimagee0f69d96...uploaded,
 120hosttests and2PIOtargets passed. Userconfirmed screenOFFafterhold.
-Wake result remains pending. Review fixes applied: USB-source guard for final
+Wake passed onUSB+pack: SerialDEEPSLEEP/EXT0sequence1 and userUI/touch confirmed.
+Additional battery-only cycle requested, not yet accepted. Review fixes applied: USB-source guard for final
 CDCdrain, clear stale date-needs-setting, retained software-abort reason,
 same-core idle audio shutdown. No case/PMUprofile changes.

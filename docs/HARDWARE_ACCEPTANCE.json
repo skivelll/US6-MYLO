@@ -14,8 +14,8 @@
     "audio_error": 0,
     "wifi_mode_after_test": 0,
     "latest_change": "BOOT GPIO0 verified; hold2s/release deep sleep, GPIO0EXT0 wake; peripheral quiesce and retained clock flags",
-    "latest_validation": "Flash hash verified; runtime camera1 fresh ADC hold1 currentfault00; user confirmed screen dark after BOOT hold; wake verification pending",
-    "boot_id": "16f4a44c"
+    "latest_validation": "Flash hash verified; GPIO0 probe confirmed; BOOT hold slept and press woke; Serial DEEPSLEEP/EXT0 sequence1 camera1 freshADC hold1 currentfault00 audio_error0; user UI/touch confirmed; battery-only cycle pending",
+    "boot_id": "20702798"
   },
   "prepared_main": {
     "date": "2026-12-10",
@@ -173,7 +173,7 @@
         "short_functional_check_complete": true,
         "numeric_battery_temperature_measured": false
       },
-      "next_step": "obtain exact purchase listing/datasheet for LSA503450, then validate charge profile; charge remains inhibited"
+      "next_step": "battery-only BOOT cycle and standby-current measurement; no further battery-info request; charging remains inhibited"
     },
     "boot_sleep": {
       "green_button_GPIO0_verified": true,
@@ -189,11 +189,31 @@
       "charger_profile_changed": false,
       "user_screen_off_confirmed": true,
       "USB_port_disappeared": true,
-      "wake_verification": "pending user and Serial",
+      "wake_verification": "passed withUSB+pack: DEEPSLEEP/EXT0, user confirmed UI/touch",
       "standby_current_measured": false,
       "clock_restore_hardware_verified": false,
       "USB_reconnect_regression_acceptance": "deferred previous issue retained",
-      "battery_setup": "pack remains connected and switchON by user preference; no further fragile JST cycling"
+      "battery_setup": "pack remains connected and switchON by user preference; no further fragile JST cycling",
+      "wake_evidence": {
+        "evidence": "Serial log plus user UI/touch confirmation",
+        "USB_connected": true,
+        "battery_connected": true,
+        "reset_reason": 8,
+        "reset_reason_name": "ESP_RST_DEEPSLEEP",
+        "wakeup_cause": 2,
+        "wakeup_name": "ESP_SLEEP_WAKEUP_EXT0",
+        "retained_sequence": 1,
+        "ext0_wakeup_validated": true,
+        "boot_id_after_wake": "20702798",
+        "camera_initialized": true,
+        "fresh_ADC": true,
+        "charge_hold_verified": true,
+        "current_fault": 0,
+        "audio_ready": true,
+        "audio_error": 0,
+        "user_UI_touch_confirmed": true
+      },
+      "battery_only_cycle": "requested; awaiting user observation"
     }
   },
   "limitations": {

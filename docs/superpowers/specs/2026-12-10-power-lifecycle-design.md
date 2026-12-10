@@ -121,5 +121,8 @@ Sources:
 Independent read-only hardware/lifecycle reviews confirmed the /QON, RTCwake,
 residual-drain and charge-supervision constraints. Probe and final firmware were
 uploaded with flash hash verification. Final imagee0f69d96...passed120hosttests
-andbothPIOtargets. User confirmed dark screen after hold; wake test is pending.
+andbothPIOtargets. User confirmed dark screen after hold and workingUI/touch
+afterBOOTwake. Serial confirmedreset8/DEEPSLEEP,wakeup2/EXT0,sequence1,
+ext0_wakeup1,camera1,freshADC,hold1,fault00. This test hadUSB+pack attached.
+A standalone battery-only cycle was then requested and remains pending.
 No new PMU setting, sleep-current measurement or case modification was performed.
