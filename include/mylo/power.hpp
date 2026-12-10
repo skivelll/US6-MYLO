@@ -1,0 +1,28 @@
+#pragma once
+#include <array>
+#include <cstdint>
+
+namespace mylo {
+enum class PowerSource { Unknown, Usb, Battery };
+enum class ChargeState { Unknown, Held, Idle, Precharge, Charging, Complete, Fault };
+struct PowerRegisters {
+    std::array<std::uint8_t,0x15> values{};
+    bool valid=false, adc_fresh=false, faults_valid=false;
+    std::uint8_t fault_history=0, fault_current=0;
+};
+struct PowerStatus {
+    bool available=false, adc_valid=false, charge_inhibited=false, control_error=false;
+    bool battery_voltage_valid=false, usb_voltage_valid=false, system_voltage_valid=false;
+    // With USB connected and Q3 OFF, BAT is not necessarily the cell terminal.
+    bool voltage_is_battery=false, charge_current_valid=false;
+    PowerSource source=PowerSource::Unknown;
+    ChargeState charge=ChargeState::Unknown;
+    std::uint16_t bat_mv=0, usb_mv=0, system_mv=0, charge_ma=0;
+    std::uint16_t charge_limit_ma=0, input_limit_ma=0, target_mv=0;
+    bool faults_valid=false, thermal_regulation=false;
+    std::uint8_t fault_history=0, fault_current=0;
+};
+PowerStatus decode_power(const PowerRegisters& registers);
+const char* power_source_text(PowerSource source);
+const char* power_charge_text(ChargeState charge);
+}

@@ -14,6 +14,8 @@ SOURCES = {
     "filters": ["src/filters.cpp"],
     "settings": ["src/settings.cpp"],
     "transfer": ["src/transfer.cpp"],
+    "power": ["src/power.cpp"],
+    "power_control": ["src/power_control.cpp", "src/power.cpp"],
     "focus_gate": [],
     "display_orientation": [],
     "images": ["src/images.cpp", "src/filters.cpp"],

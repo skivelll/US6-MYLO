@@ -1,5 +1,6 @@
 #pragma once
 #include "mylo/settings.hpp"
+#include "mylo/power.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -30,5 +31,6 @@ public:
     virtual bool set_datetime(const std::string&) = 0;
     virtual bool date_time_valid() = 0;
     virtual UiFrame live_frame() { return {}; }
+    virtual PowerStatus power_status() { return {}; }
 };
 }

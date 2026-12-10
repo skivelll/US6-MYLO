@@ -22,6 +22,7 @@
 #include "display_orientation.h"
 #include "board_audio.h"
 #include "board_wifi.h"
+#include "board_power.h"
 #include "af/ESP32_OV5640_AF.h"
 #include "mylo/capture.hpp"
 #include "mylo/device_ui.hpp"
@@ -310,6 +311,7 @@ public:
     UiFrame live_frame() override {
         return preview(0,value_);
     }
+    PowerStatus power_status() override {return board::power_status();}
 } backend;
 DeviceUi device_ui(backend);
 
@@ -403,7 +405,7 @@ void setup() {
     Serial.begin(115200);bus_mutex=xSemaphoreCreateMutex();
     pinMode(KEY1,INPUT_PULLUP);pinMode(AP1511B_FBC,OUTPUT);digitalWrite(AP1511B_FBC,LOW);
     pinMode(LCD_BL,OUTPUT);ledcSetup(2,20000,8);ledcAttachPin(LCD_BL,2);ledcWrite(2,160);
-    Wire.begin(IIC_SDA,IIC_SCL);SPI.begin(SPI_SCLK,SPI_MISO,SPI_MOSI);
+    Wire.begin(IIC_SDA,IIC_SCL);board::power_begin();SPI.begin(SPI_SCLK,SPI_MISO,SPI_MOSI);
     {BusLock lock;display->begin();display->fillScreen(BLACK);sd_ok=card.begin(SD_CS,SPI,4000000);if(sd_ok){card.mkdir("/DCIM");card.mkdir("/DCIM/100MYLO");}}
     camera_ok=psramFound()&&camera_begin();backend.begin();
     ledcWrite(2,backend.settings().brightness*255/100);
@@ -437,7 +439,7 @@ void setup() {
         }
 #endif
     };lv_indev_drv_register(&input);
-    message=camera_ok?(sd_ok?"Готово / батарея: нет данных":"Нет карты SD"):"OV5640 не найдена";
+    message=camera_ok?(sd_ok?"Готово":"Нет карты SD"):"OV5640 не найдена";
     if(date_needs_setting)message+=" / задайте дату для штампа";
     device_ui.create();last_tick=millis();
     Serial.printf("MYLO V1.2 diagnostic=%d PSRAM=%u camera=%d AF=%d SD=%d rotation=%u camera_preview_rotation=90\n",bool(MYLO_DIAGNOSTICS),ESP.getPsramSize(),camera_ok,autofocus_ok,sd_ok,board::display_rotation);
@@ -450,6 +452,7 @@ void loop() {
         if(!stable){++button_presses;Serial.printf("IO17 down presses=%lu\n",(unsigned long)button_presses);device_ui.shutter();}
         else{++button_releases;Serial.printf("IO17 up releases=%lu\n",(unsigned long)button_releases);}}
     board::wifi_scan_tick();
+    board::power_tick();
     if(transfer_mode==Transfer::Wifi)server.handleClient();
     if(Serial.available()) {
         const int input=Serial.read();
@@ -459,6 +462,7 @@ void loop() {
             Serial.printf("PSRAM=%u free=%u camera=%d AF=%d SD=%d state=%d rotation=%u camera_preview_rotation=90\n",ESP.getPsramSize(),ESP.getFreePsram(),camera_ok,autofocus_ok,sd_ok,int(capture_controller.state()),board::display_rotation);
             Serial.printf("BOARD diagnostic=%d IO17_presses=%lu IO17_releases=%lu audio_ready=%d audio_busy=%d audio_error=%d\n",bool(MYLO_DIAGNOSTICS),(unsigned long)button_presses,(unsigned long)button_releases,board::audio_ready(),board::audio_busy(),board::audio_last_error());
             board::wifi_log_status();
+            board::power_log_status();
 #if MYLO_DIAGNOSTICS
             const auto settings=backend.settings();
             Serial.printf("PREVIEW native=%ux%u jpeg_bytes=%u fitted=%ux%u filter=%d shakal=%u date=%d af_status=0x%02x probe_active=%d\n",diagnostic_frame_width,diagnostic_frame_height,unsigned(diagnostic_jpeg_bytes),diagnostic_preview_width,diagnostic_preview_height,int(settings.filter),settings.shakal,settings.date_stamp,diagnostic_af_status(),diagnostic_focus_active);

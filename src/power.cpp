@@ -1,0 +1,86 @@
+#include "mylo/power.hpp"
+#include <algorithm>
+
+namespace mylo {
+namespace {
+bool voltage_sample(std::uint8_t value,int base,int step,int minimum,int maximum,std::uint16_t& result) {
+    const int code=value&0x7f;
+    const int millivolts=base+step*code;
+    // End codes cannot distinguish a valid measurement from the ADC rail.
+    if(code==0 || code==127 || millivolts<minimum || millivolts>maximum) return false;
+    result=static_cast<std::uint16_t>(millivolts);
+    return true;
+}
+}
+PowerStatus decode_power(const PowerRegisters& registers) {
+    PowerStatus result;
+    const auto& r=registers.values;
+    if(!registers.valid || (r[0x14]&0x38)!=0x08) return result;
+    result.available=true;
+    result.charge_limit_ma=static_cast<std::uint16_t>(std::min(int(r[0x04]&0x7f),79)*64);
+    result.input_limit_ma=static_cast<std::uint16_t>(100+(r[0x00]&0x3f)*50);
+    result.target_mv=static_cast<std::uint16_t>(3840+std::min(int(r[0x06]>>2),48)*16);
+    const bool charge_enabled=(r[0x03]&0x10)!=0;
+    result.charge_inhibited=!charge_enabled && (r[0x07]&0x30)==0;
+    result.faults_valid=registers.faults_valid;
+    if(result.faults_valid) {
+        result.fault_history=registers.fault_history;
+        result.fault_current=registers.fault_current;
+    }
+    const unsigned phase=(r[0x0b]>>3)&3;
+    // BUS_GD can also be high while the battery is supplying VBUS in OTG mode.
+    // It must not become a claim that an external charger is present.
+    const bool otg=(r[0x03]&0x20)!=0 || (r[0x0b]>>5)==7;
+    const bool external=!otg && ((r[0x11]&0x80)!=0 || (r[0x0b]&4)!=0);
+    if(external) result.source=PowerSource::Usb;
+    // This adapter uses completed one-shot conversions. A disabled ADC's old
+    // registers, a pending conversion, or continuous mode alone prove no freshness.
+    result.adc_valid=registers.adc_fresh && (r[0x02]&0xc0)==0;
+    if(result.adc_valid) {
+        result.battery_voltage_valid=voltage_sample(r[0x0e],2304,20,2500,4608,result.bat_mv);
+        result.system_voltage_valid=voltage_sample(r[0x0f],2304,20,2500,5000,result.system_mv);
+        if(external && (r[0x11]&0x80))
+            result.usb_voltage_valid=voltage_sample(r[0x11],2600,100,3900,6000,result.usb_mv);
+        result.thermal_regulation=(r[0x0e]&0x80)!=0;
+        if(!external && result.battery_voltage_valid && result.system_voltage_valid)
+            result.source=PowerSource::Battery;
+        result.voltage_is_battery=result.source==PowerSource::Battery && result.battery_voltage_valid;
+        if(external && charge_enabled && (phase==1 || phase==2) && !result.fault_current) {
+            result.charge_current_valid=true;
+            result.charge_ma=static_cast<std::uint16_t>((r[0x12]&0x7f)*50);
+        }
+    }
+    if(result.faults_valid && result.fault_current) {
+        result.charge=ChargeState::Fault;
+        result.charge_current_valid=false;
+        result.charge_ma=0;
+    } else if(!external) result.charge=result.source==PowerSource::Battery?ChargeState::Idle:ChargeState::Unknown;
+    else if(result.charge_inhibited) result.charge=ChargeState::Held;
+    else if(!charge_enabled) result.charge=ChargeState::Idle;
+    else switch(phase) {
+        case 0: result.charge=ChargeState::Idle;break;
+        case 1: result.charge=ChargeState::Precharge;break;
+        case 2: result.charge=ChargeState::Charging;break;
+        case 3: result.charge=ChargeState::Complete;break;
+    }
+    return result;
+}
+const char* power_source_text(PowerSource source) {
+    switch(source) {
+        case PowerSource::Usb:return "От USB";
+        case PowerSource::Battery:return "От аккумулятора";
+        default:return "Питание: нет данных";
+    }
+}
+const char* power_charge_text(ChargeState charge) {
+    switch(charge) {
+        case ChargeState::Held:return "Заряд приостановлен";
+        case ChargeState::Idle:return "Заряд не идёт";
+        case ChargeState::Precharge:return "Предварительный заряд";
+        case ChargeState::Charging:return "Заряжается";
+        case ChargeState::Complete:return "Контроллер: завершён";
+        case ChargeState::Fault:return "Ошибка зарядника";
+        default:return "Заряд: нет данных";
+    }
+}
+}

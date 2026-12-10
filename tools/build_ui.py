@@ -17,9 +17,9 @@ def main():
             subprocess.run(cc+['-std=c99','-O1']+includes+['-c',str(source),'-o',str(obj)],env=env,check=True,stdout=subprocess.DEVNULL)
         return str(obj)
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:objects=list(pool.map(one,sources))
-    sources=['ui/device_ui.cpp','simulator/main.cpp','simulator/host_backend.cpp','src/settings.cpp','src/capture.cpp','src/filters.cpp','src/photo_store.cpp','src/images.cpp','src/gallery.cpp','src/transfer.cpp','simulator/http_server.cpp']
+    sources=['ui/device_ui.cpp','simulator/main.cpp','simulator/host_backend.cpp','src/settings.cpp','src/capture.cpp','src/filters.cpp','src/photo_store.cpp','src/images.cpp','src/gallery.cpp','src/transfer.cpp','src/power.cpp','simulator/http_server.cpp']
     if '--ui-only' in sys.argv:
-        sources=['ui/device_ui.cpp','simulator/main.cpp','src/settings.cpp','src/filters.cpp']; includes+=['-DMYLO_UI_TEST_ONLY']
+        sources=['ui/device_ui.cpp','simulator/main.cpp','src/settings.cpp','src/filters.cpp','src/power.cpp']; includes+=['-DMYLO_UI_TEST_ONLY']
     executable=ROOT/('build/mylo_ui_tests.exe' if '--ui-only' in sys.argv else 'build/mylo_simulator.exe')
     subprocess.run(cpp+['-std=c++17','-Wall','-Wextra','-Werror','-O1']+includes+['-I',str(ROOT/'third_party/stb')]+[str(ROOT/p) for p in sources]+objects+['-L',str(sdl/'lib'),str(sdl/'lib/libSDL2.dll.a'),'-lws2_32','-o',str(executable)],env=env,check=True)
     shutil.copy2(sdl/'bin/SDL2.dll',executable.parent/'SDL2.dll')

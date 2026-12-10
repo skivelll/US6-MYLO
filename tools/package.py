@@ -11,7 +11,7 @@ def hardware_validation():
     """Historical observations; packaging cannot certify a new firmware image."""
     return {
         'status': 'partial',
-        'observed_on': 'Development builds during board bring-up on 2026-12-09; not an automatic acceptance of the packaged images.',
+        'observed_on': 'Development builds during board bring-up on 2026-12-09 and power work on 2026-12-10; not automatic acceptance of packaged images.',
         'packaged_images_acceptance': 'Must be recorded separately after testing those images.',
         'board': {'status': 'identified', 'model': 'LILYGO T-Camera Plus S3 V1.2',
                   'sensor': 'OV5640', 'flash_bytes': 16777216, 'psram': 'approximately 8 MiB reported'},
@@ -32,9 +32,12 @@ def hardware_validation():
                          'http_page': 'user_confirmed_and_HTTP_GET_logged',
                          'both_QRs': 'physically_scanned', 'range_and_antenna_gain': 'not_measured'},
         'microsd_and_usb_msc': {'status': 'excluded_by_user_card_absent'},
-        'power': {'tested_source': 'USB during bring-up; user later left battery connected',
-                  'battery': 'user_reports_power_after_resoldering',
-                  'connector_polarity': 'not_measured', 'charging_current_and_charging': 'not_verified'},
+        'power': {'tested_source': 'USB and battery; user confirmed3.96V battery-only and return to USB',
+                  'battery': 'user_confirmed_battery_only_UI; latest RAM sample3944mV',
+                  'charge_policy': 'software hold CHG0 WD0; not protection while MCU unpowered or after PMU POR',
+                  'percentage_and_cell_temperature': 'not measured; no invented percentage',
+                  'connector_polarity': 'not_measured', 'charging_current_and_charging': 'not_verified',
+                  'multimeter_calibration_and_reset_continuity': 'pending'},
     }
 
 def package(name, files, revision, note):
@@ -71,7 +74,7 @@ def main():
     subprocess.run(['git','archive','--format=zip','--output',str(source_archive),'HEAD'],cwd=ROOT,check=True)
     common={'LICENSE':ROOT/'LICENSE','NOTICE.md':ROOT/'NOTICE.md',
             'QR-generator-LICENSE.txt':ROOT/'third_party/QR-generator-LICENSE.txt',
-            'SOURCE.zip':source_archive,'STAGE5.md':ROOT/'docs/STAGE5.md'}
+            'SOURCE.zip':source_archive,'STAGE5.md':ROOT/'docs/STAGE5.md','POWER.md':ROOT/'docs/POWER.md'}
     simulator={**common,'mylo_simulator.exe':ROOT/'build/mylo_simulator.exe',
                'SDL2.dll':ROOT/'build/SDL2.dll','README.md':ROOT/'README.md',
                'UI_DESIGN.md':ROOT/'docs/UI_DESIGN.md','STATUS.md':ROOT/'docs/STATUS.md',

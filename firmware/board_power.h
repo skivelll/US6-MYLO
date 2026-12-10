@@ -1,0 +1,8 @@
+#pragma once
+#include "mylo/power.hpp"
+namespace mylo::board {
+void power_begin();
+void power_tick();
+PowerStatus power_status();
+void power_log_status();
+}

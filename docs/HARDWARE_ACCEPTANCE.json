@@ -1,10 +1,10 @@
 {
-  "date": "2026-12-09",
+  "date": "2026-12-10",
   "stage": "working hardware prototype; partial acceptance",
   "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
   "installed_main": {
-    "sha256": "7d17bccb9b3cea5105c2988938d02a1e36337405f225afbfced210b1207a257a",
-    "bytes": 1414880,
+    "sha256": "87472576c969a77c645ee3262ba2c785707e7b970f1046cf958c0d2b3043e5b3",
+    "bytes": 1420992,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -13,11 +13,48 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "canonical original filename in HTTP download header",
-    "latest_validation": "app-only flash hash verified and COM5 status checked; actual file download pending microSD"
+    "latest_change": "SY6970 software charge hold, fresh one-shot telemetry and shared power UI",
+    "latest_validation": "flash hash verified; CHG0 WD0 and fresh ADC confirmed; user confirmed battery-only 3.96V and return to USB; reboot continuity and multimeter comparison pending"
+  },
+  "prepared_main": {
+    "date": "2026-12-10",
+    "sha256": "896f9ccc06c6953fed18d8995f1d245253d642beb8f2267508f00c30188e1ddb",
+    "bytes": 1421120,
+    "installed": false,
+    "changes_after_installed_image": "clear ADC cache immediately on unexpected continuous mode; add boot_id/uptime/reset reason",
+    "validation": "81 host tests, native UI checks and both firmware builds passed; installation awaits USB connection"
   },
   "validation": {
-    "host_tests_passed": 61,
+    "host_tests_passed": 81,
+    "power": {
+      "chip_identity": "REG14=0C, PN001",
+      "user_state_at_read": "USB and battery attached, switch OFF",
+      "baseline": {"REG03": "1A", "REG04": "20", "REG06": "5E", "REG07": "9D", "REG02": "1D"},
+      "configured_charge_limit_mA_not_actual_current": 2048,
+      "configured_target_mV": 4208,
+      "input_limit_mA": 500,
+      "charge_hold_readback": {"REG03": "0A", "REG07": "8D", "hold": true},
+      "safety_timer_enabled": true,
+      "safety_timer_hours": 12,
+      "ADC_fresh": true,
+      "USB_mV": 4900,
+      "SYS_mV_observed": [3644, 3664],
+      "cell_voltage_verified": false,
+      "battery_only_verified": true,
+      "battery_only_user_indicated_mV": 3960,
+      "battery_only_last_logged_mV": 3944,
+      "return_to_USB_user_confirmed": true,
+      "return_to_USB_BAT_mV": 3984,
+      "return_to_USB_mV": 5000,
+      "cell_voltage_multimeter_calibration": "pending",
+      "switching_without_MCU_restart": "pending boot_id/uptime verification",
+      "battery_percentage": "not estimated; voltage is not a fuel gauge",
+      "battery_temperature": "not measured; NTC fixed divider",
+      "fault_history_hex": "08",
+      "fault_current_hex": "00",
+      "software_hold_not_hardware_protection": true,
+      "register_log": "E:/US6CAM/hardware/power_20261209/guarded/serial.log"
+    },
     "stage5_host_files": {
       "scope": "HostBackend and real JPEG files over loopback HTTP; not device SD/WiFi/USB",
       "source": "user-provided photo3 of parts, 1280x960; not an OV5640 capture",
@@ -61,7 +98,7 @@
   "limitations": {
     "focus": "optical assessment deferred by user until assembly; loose lens suspected by user, not verified",
     "microSD_and_USB_MSC": "card absent; excluded from physical tests",
-    "battery": "user reports operation after resoldering; currently attached with toggle off per user; polarity not measured; charging current/charging not verified",
+    "battery": "user confirmed switchON, battery-only operation 3.96V and return to USB; profile unavailable; software charge hold verified while running, defaults return after PMU POR; multimeter calibration, charging and autonomy unverified",
     "antenna_range_gain": "not measured"
   }
 }

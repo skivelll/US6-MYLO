@@ -82,21 +82,40 @@ lv_obj_t* DeviceUi::button(const char* id,const char* value,int x,int y,int widt
 }
 lv_obj_t* DeviceUi::control(const char* id) const { for(const auto& item:controls_) if(item.first==id) return item.second; return nullptr; }
 void DeviceUi::event(lv_event_t* event) { auto* self=static_cast<DeviceUi*>(lv_event_get_user_data(event)); std::string id; for(const auto& item:self->controls_) if(item.second==lv_event_get_target(event)) id=item.first; if(!id.empty()) self->action(id); }
-void DeviceUi::save_settings() { if(!backend_.save_settings(settings_)) { settings_=normalize_settings(backend_.settings()); show(UiScreen::Settings); bounded_message(root_,"Не удалось сохранить",169,22); } }
+void DeviceUi::save_settings() { if(!backend_.save_settings(settings_)) { settings_=normalize_settings(backend_.settings()); show(UiScreen::Settings); lv_label_set_text(lv_obj_get_child(root_,0),"Не удалось сохранить"); } }
 void DeviceUi::frame(UiFrame image,int y,int height) { if(image.width<=0||image.height<=0||image.width>640||image.height>640||image.pixels.size()!=std::size_t(image.width*image.height)) { bounded_message(root_,backend_.status().c_str(),y,std::min(height,32)); return; } if(image_) { lv_obj_del(image_); image_=nullptr; } lv_img_cache_invalidate_src(&image_descriptor_); frame_=std::move(image); image_descriptor_={}; image_descriptor_.header.cf=LV_IMG_CF_TRUE_COLOR; image_descriptor_.header.w=frame_.width; image_descriptor_.header.h=frame_.height; image_descriptor_.data_size=frame_.pixels.size()*2; image_descriptor_.data=reinterpret_cast<const uint8_t*>(frame_.pixels.data()); image_=lv_img_create(root_); lv_img_set_src(image_,&image_descriptor_); int zoom=std::min(230*256/frame_.width,height*256/frame_.height); lv_img_set_zoom(image_,static_cast<uint16_t>(zoom)); lv_img_set_pivot(image_,0,0); lv_obj_set_pos(image_,(240-frame_.width*zoom/256)/2,y+(height-frame_.height*zoom/256)/2); }
 void DeviceUi::show(UiScreen screen) {
     if(!root_) return; screen_=screen; lv_obj_clean(root_); controls_.clear(); image_=nullptr; status_=nullptr; small_loader_=nullptr; lv_img_cache_invalidate_src(&image_descriptor_); frame_={};
+    power_header_=nullptr; power_source_=nullptr; power_bat_=nullptr; power_usb_=nullptr; power_charge_=nullptr; power_note_=nullptr;
     const bool viewfinder=screen==UiScreen::Viewfinder;
     lv_obj_set_style_bg_color(root_,lv_color_hex(viewfinder?ink:paper),0);
     lv_obj_set_style_text_color(root_,lv_color_hex(viewfinder?paper:ink),0);
-    const char* titles[]={"US6:MYLO","Галерея","Фотография","Фильтры","Настройки","Передача","Удалить снимок?","Дата для штампа"};
-    text(titles[static_cast<int>(screen)],6,5,viewfinder?180:228);
+    const char* titles[]={"US6:MYLO","Галерея","Фотография","Фильтры","Настройки","Передача","Удалить снимок?","Дата для штампа","Питание"};
+    text(titles[static_cast<int>(screen)],6,5,viewfinder?124:228);
     lv_obj_set_style_text_color(lv_obj_get_child(root_,0),lv_color_hex(viewfinder?powder:berry),0);
     if(screen==UiScreen::Viewfinder) { frame(backend_.preview(0,settings_),28,backend_.focus_failed()?80:126); button("gallery","Фото",4,194,74,event); button("filters","Фильтр",83,194,74,event); button("settings","Меню",162,194,74,event); if(backend_.focus_failed()) button("unfocused","Без фокуса",5,145,230,event); status_=bounded_message(root_,"",backend_.focus_failed()?112:156,backend_.focus_failed()?28:32); controls_.push_back({"status",status_}); refresh(); }
     else if(screen==UiScreen::Gallery) { { BusyOverlay waiting(root_,"Читаем карту"); photos_=backend_.photos(before_,3); } int y=30; for(const auto& photo:photos_) { button(("photo:"+std::to_string(photo.id)).c_str(),photo.title.c_str(),5,y,230,event); y+=45; } if(photos_.empty()) text("Снимков пока нет",8,55,224); button("back","Назад",5,195,110,event); button("older","Ещё",125,195,110,event); }
     else if(screen==UiScreen::Photo) { frame(backend_.preview(selected_,settings_),25,115); button("edit","Фильтр",5,145,110,event); button("copy","Копия",125,145,110,event); button("gallery","Назад",5,194,110,event); button("delete","Удалить",125,194,110,event); }
     else if(screen==UiScreen::Filters) { text(filter_name(settings_.filter),5,30,230); frame(backend_.preview(selected_,settings_),55,85); button("previous_filter","<",5,145,70,event); button("next_filter",">",165,145,70,event); button("filter_done","Готово",80,194,155,event); button("back","Назад",5,194,70,event); }
-    else if(screen==UiScreen::Settings) { char b[40]; std::snprintf(b,sizeof b,"Яркость %d",int(settings_.brightness)); button("brightness",b,5,28,110,event); std::snprintf(b,sizeof b,"Звук %d",settings_.muted?0:int(settings_.volume)); button("volume",b,125,28,110,event); button("mute",settings_.muted?"Без звука":"Со звуком",5,74,110,event); button("date",settings_.date_stamp?"Дата: вкл":"Дата: выкл",125,74,110,event); const char* shakal[]{"Шакал: выкл","Шакал: 480px","Шакал: 240px","Шакал: 120px"}; button("shakal",shakal[settings_.shakal],5,120,110,event); button("clock","Задать дату",125,120,110,event); button("back","Назад",5,194,110,event); button("transfer","Передать",125,194,110,event); }
+    else if(screen==UiScreen::Settings) {
+        char b[40]; std::snprintf(b,sizeof b,"Яркость %d",int(settings_.brightness)); button("brightness",b,5,26,110,event);
+        std::snprintf(b,sizeof b,"Звук %d",settings_.muted?0:int(settings_.volume)); button("volume",b,125,26,110,event);
+        button("mute",settings_.muted?"Без звука":"Со звуком",5,68,110,event);
+        button("date",settings_.date_stamp?"Дата: вкл":"Дата: выкл",125,68,110,event);
+        const char* shakal[]{"Шакал: выкл","Шакал: 480px","Шакал: 240px","Шакал: 120px"};
+        button("shakal",shakal[settings_.shakal],5,110,110,event); button("clock","Задать дату",125,110,110,event);
+        button("power","Питание",5,152,110,event); button("transfer","Передать",125,152,110,event);
+        button("back","Назад",5,194,230,event);
+    }
+    else if(screen==UiScreen::Power) {
+        power_source_=bounded_message(root_,"",28,22); controls_.push_back({"power_source",power_source_});
+        power_bat_=bounded_message(root_,"",52,22); controls_.push_back({"power_bat",power_bat_});
+        power_usb_=bounded_message(root_,"",76,22); controls_.push_back({"power_usb",power_usb_});
+        power_charge_=bounded_message(root_,"",100,36); controls_.push_back({"power_charge",power_charge_});
+        power_note_=bounded_message(root_,"",138,48); controls_.push_back({"power_note",power_note_});
+        lv_label_set_long_mode(power_note_,LV_LABEL_LONG_WRAP);
+        button("power_back","Назад",5,194,230,event); refresh_power();
+    }
     else if(screen==UiScreen::Transfer) {
         const auto url=backend_.transfer_url(), network=backend_.wifi_qr_payload();
         if(backend_.transfer_active() && !url.empty()) {
@@ -119,7 +138,46 @@ void DeviceUi::show(UiScreen screen) {
     else if(screen==UiScreen::DeleteConfirm) { text("Оригинал и его копии будут удалены.",8,50,224); button("keep","Оставить",5,194,110,event); button("confirm_delete","Удалить",125,194,110,event); }
     else if(screen==UiScreen::Clock) { char b[40]; std::snprintf(b,sizeof b,"%04d-%02d-%02d",year_,month_,day_); text(b,20,35,210); button("year","Год +",5,85,74,event); button("month","Мес +",83,85,74,event); button("day","День +",162,85,74,event); button("year_minus","Год -",5,132,74,event); button("month_minus","Мес -",83,132,74,event); button("day_minus","День -",162,132,74,event); button("clock_back","Назад",5,194,110,event); button("set_clock","Задать",125,194,110,event); }
 }
+void DeviceUi::refresh_power() {
+    if(!power_header_ && !power_source_) return;
+    const auto power=backend_.power_status(); char value[80];
+    if(power_header_) {
+        if(power.control_error) lv_label_set_text(power_header_,"!");
+        else if(!power.available) lv_label_set_text(power_header_,"--");
+        else if(power.source==PowerSource::Usb) lv_label_set_text(power_header_,"USB");
+        else if(power.voltage_is_battery && power.battery_voltage_valid) {
+            std::snprintf(value,sizeof value,"%u.%02uВ",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10)); lv_label_set_text(power_header_,value);
+        } else lv_label_set_text(power_header_,"--");
+    }
+    if(!power_source_) return;
+    if(power.control_error) {
+        lv_label_set_text(power_source_,"Питание: ошибка проверки"); lv_label_set_text(power_bat_,"BAT: нет данных");
+        lv_label_set_text(power_usb_,"USB: нет данных"); lv_label_set_text(power_charge_,"Запрет заряда не проверен");
+        lv_label_set_text(power_note_,"Отсоедините аккумулятор.\nПроверка питания прервана."); return;
+    }
+    if(!power.available) {
+        lv_label_set_text(power_source_,"Питание: нет данных"); lv_label_set_text(power_bat_,"BAT: нет данных");
+        lv_label_set_text(power_usb_,"USB: нет данных"); lv_label_set_text(power_charge_,"Зарядка: нет данных");
+        lv_label_set_text(power_note_,"Измерения недоступны."); return;
+    }
+    lv_label_set_text(power_source_,power_source_text(power.source));
+    if(power.battery_voltage_valid) std::snprintf(value,sizeof value,"%s: %u.%02u В",power.voltage_is_battery?"АКБ":"Вход BAT",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10));
+    else std::snprintf(value,sizeof value,"BAT: нет данных");
+    lv_label_set_text(power_bat_,value);
+    if(power.usb_voltage_valid) std::snprintf(value,sizeof value,"USB: %u.%02u В",unsigned(power.usb_mv/1000),unsigned((power.usb_mv%1000)/10));
+    else if(power.source==PowerSource::Battery) std::snprintf(value,sizeof value,"USB: не подключён");
+    else std::snprintf(value,sizeof value,"USB: нет данных");
+    lv_label_set_text(power_usb_,value); lv_label_set_text(power_charge_,power_charge_text(power.charge));
+    if(power.source==PowerSource::Usb && !power.voltage_is_battery)
+        lv_label_set_text(power_note_,power.charge_inhibited?"Профиль АКБ не проверен.\nПри OFF напряжение BAT\nможет отличаться от АКБ.":"При OFF это не обязательно\nнапряжение аккумулятора.");
+    else lv_label_set_text(power_note_,power.charge_inhibited?"Профиль АКБ не проверен.\nЗарядка приостановлена.":"Процент заряда пока\nне измеряется.");
+}
 void DeviceUi::refresh() {
+    if(screen_==UiScreen::Viewfinder && !power_header_) {
+        power_header_=lv_label_create(root_); lv_obj_set_pos(power_header_,132,5); lv_obj_set_width(power_header_,54);
+        lv_label_set_long_mode(power_header_,LV_LABEL_LONG_CLIP); controls_.push_back({"power_header",power_header_});
+    }
+    refresh_power();
     const bool failed=backend_.focus_failed();
     if(screen_==UiScreen::Viewfinder && failed!=last_focus_failed_) {
         last_focus_failed_=failed; show(UiScreen::Viewfinder); return;
@@ -148,6 +206,8 @@ void DeviceUi::action(const std::string& id) {
     else if(id.rfind("photo:",0)==0) { selected_=static_cast<uint32_t>(std::stoul(id.substr(6))); show(UiScreen::Photo); }
     else if(id=="filters"||id=="edit") { if(id=="filters") selected_=0; show(UiScreen::Filters); }
     else if(id=="settings") show(UiScreen::Settings);
+    else if(id=="power") show(UiScreen::Power);
+    else if(id=="power_back") show(UiScreen::Settings);
     else if(id=="back") { if(screen_==UiScreen::Filters) { settings_=normalize_settings(backend_.settings()); show(selected_?UiScreen::Photo:UiScreen::Viewfinder); } else { selected_=0; show(UiScreen::Viewfinder); } }
     else if(id=="next_filter"||id=="previous_filter") { settings_.filter=static_cast<FilterId>((static_cast<int>(settings_.filter)+(id=="next_filter"?1:5))%6); show(UiScreen::Filters); }
     else if(id=="filter_done") { if(backend_.save_settings(settings_)) show(selected_?UiScreen::Photo:UiScreen::Viewfinder); else { settings_=normalize_settings(backend_.settings()); show(UiScreen::Filters); bounded_message(root_,"Не удалось сохранить",55,28); } }
