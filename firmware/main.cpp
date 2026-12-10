@@ -23,6 +23,8 @@
 #include "board_audio.h"
 #include "board_wifi.h"
 #include "board_power.h"
+#include "board_usb.h"
+#include "board_diagnostics.h"
 #include "af/ESP32_OV5640_AF.h"
 #include "mylo/capture.hpp"
 #include "mylo/device_ui.hpp"
@@ -161,7 +163,7 @@ int diagnostic_af_status() {
 void diagnostic_af_registers() {
     auto* sensor=camera_ok?esp_camera_sensor_get():nullptr;
     if(!sensor)return;
-    Serial.printf("AF_REGS reset=0x%02x reset2=0x%02x clock=0x%02x clock2=0x%02x cmd=0x%02x ack=0x%02x init_after_preview=1\n",
+    board::Diagnostics.printf("AF_REGS reset=0x%02x reset2=0x%02x clock=0x%02x clock2=0x%02x cmd=0x%02x ack=0x%02x init_after_preview=1\n",
         sensor->get_reg(sensor,0x3000,0xff),sensor->get_reg(sensor,0x3001,0xff),
         sensor->get_reg(sensor,0x3004,0xff),sensor->get_reg(sensor,0x3005,0xff),
         sensor->get_reg(sensor,OV5640_CMD_MAIN,0xff),sensor->get_reg(sensor,OV5640_CMD_ACK,0xff));
@@ -169,14 +171,14 @@ void diagnostic_af_registers() {
 void diagnostic_focus_start() {
     if(!camera_ok || !autofocus_ok || diagnostic_focus_active ||
        transfer_mode!=Transfer::None || capture_controller.state()!=CaptureState::Preview){
-        Serial.println("AF_PROBE rejected camera/AF unavailable or busy");return;
+        board::Diagnostics.println("AF_PROBE rejected camera/AF unavailable or busy");return;
     }
     diagnostic_focus_before=diagnostic_af_status();
-    if(diagnostic_focus_before<0){Serial.println("AF_PROBE read_error before command");return;}
+    if(diagnostic_focus_before<0){board::Diagnostics.println("AF_PROBE read_error before command");return;}
     const auto result=autofocus.Focus_Test();
-    Serial.printf("AF_PROBE start before=0x%02x command_rc=%u no_sd_required=1\n",diagnostic_focus_before,result);
+    board::Diagnostics.printf("AF_PROBE start before=0x%02x command_rc=%u no_sd_required=1\n",diagnostic_focus_before,result);
     diagnostic_af_registers();
-    if(result!=0){Serial.println("AF_PROBE command_failed");return;}
+    if(result!=0){board::Diagnostics.println("AF_PROBE command_failed");return;}
     diagnostic_focus_active=true;diagnostic_focus_saw_busy=false;
     diagnostic_focus_last=-1;diagnostic_focus_started=millis();diagnostic_focus_polled=diagnostic_focus_started;
     message="Проверка фокуса";
@@ -186,15 +188,15 @@ void diagnostic_focus_tick(std::uint32_t now) {
     diagnostic_focus_polled=now;
     const int state=diagnostic_af_status();
     const auto elapsed=std::uint32_t(now-diagnostic_focus_started);
-    if(state!=diagnostic_focus_last){Serial.printf("AF_PROBE status=0x%02x elapsed_ms=%lu\n",state,(unsigned long)elapsed);diagnostic_focus_last=state;}
+    if(state!=diagnostic_focus_last){board::Diagnostics.printf("AF_PROBE status=0x%02x elapsed_ms=%lu\n",state,(unsigned long)elapsed);diagnostic_focus_last=state;}
     if(state==FW_STATUS_S_FOCUSING)diagnostic_focus_saw_busy=true;
-    if(state<0){Serial.println("AF_PROBE read_error");diagnostic_focus_active=false;message="Ошибка чтения фокуса";}
+    if(state<0){board::Diagnostics.println("AF_PROBE read_error");diagnostic_focus_active=false;message="Ошибка чтения фокуса";}
     else if(state==FW_STATUS_S_FOCUSED && elapsed>=50 &&
             (diagnostic_focus_saw_busy || diagnostic_focus_before!=FW_STATUS_S_FOCUSED)){
-        Serial.printf("AF_PROBE completed status=0x10 busy_seen=%d elapsed_ms=%lu\n",diagnostic_focus_saw_busy,(unsigned long)elapsed);
+        board::Diagnostics.printf("AF_PROBE completed status=0x10 busy_seen=%d elapsed_ms=%lu\n",diagnostic_focus_saw_busy,(unsigned long)elapsed);
         diagnostic_focus_active=false;message="Фокус завершён: проверьте резкость";
     }else if(elapsed>=6000){
-        Serial.printf("AF_PROBE timeout status=0x%02x busy_seen=%d elapsed_ms=%lu\n",state,diagnostic_focus_saw_busy,(unsigned long)elapsed);
+        board::Diagnostics.printf("AF_PROBE timeout status=0x%02x busy_seen=%d elapsed_ms=%lu\n",state,diagnostic_focus_saw_busy,(unsigned long)elapsed);
         diagnostic_af_registers();
         diagnostic_focus_active=false;message="Фокус не подтверждён";
     }
@@ -345,7 +347,7 @@ void BoardBackend::stop_transfer() {
 void setup_web() {
     server.on("/",HTTP_GET,[]{
         if(transfer_mode!=Transfer::Wifi){server.send(409);return;}
-        Serial.printf("HTTP GET / sd=%d peer=%s\n",sd_ok,server.client().remoteIP().toString().c_str());
+        board::Diagnostics.printf("HTTP GET / sd=%d peer=%s\n",sd_ok,server.client().remoteIP().toString().c_str());
         String html="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>US6:MYLO</title><h1>US6:MYLO</h1>";
         if(!sd_ok){html+="<p>Соединение с камерой работает.</p><p>Карта памяти не установлена. Для сохранения и передачи фотографий установите microSD.</p>";server.send(200,"text/html; charset=utf-8",html);return;}
         BusLock lock;File dir=card.open("/DCIM/100MYLO");
@@ -402,7 +404,7 @@ void setup_web() {
     server.onNotFound([]{server.send(404);});
 }
 void setup() {
-    Serial.begin(115200);bus_mutex=xSemaphoreCreateMutex();
+    board::Diagnostics.begin(115200);bus_mutex=xSemaphoreCreateMutex();
     pinMode(KEY1,INPUT_PULLUP);pinMode(AP1511B_FBC,OUTPUT);digitalWrite(AP1511B_FBC,LOW);
     pinMode(LCD_BL,OUTPUT);ledcSetup(2,20000,8);ledcAttachPin(LCD_BL,2);ledcWrite(2,160);
     Wire.begin(IIC_SDA,IIC_SCL);board::power_begin();SPI.begin(SPI_SCLK,SPI_MISO,SPI_MOSI);
@@ -433,8 +435,8 @@ void setup() {
 #if MYLO_DIAGNOSTICS
         static bool was_pressed=false;
         if(pressed!=was_pressed){
-            if(pressed)Serial.printf("TOUCH down raw=%d,%d screen=%d,%d rotation=%u\n",raw_x,raw_y,point.x,point.y,board::display_rotation);
-            else Serial.println("TOUCH up");
+            if(pressed)board::Diagnostics.printf("TOUCH down raw=%d,%d screen=%d,%d rotation=%u\n",raw_x,raw_y,point.x,point.y,board::display_rotation);
+            else board::Diagnostics.println("TOUCH up");
             was_pressed=pressed;
         }
 #endif
@@ -442,30 +444,37 @@ void setup() {
     message=camera_ok?(sd_ok?"Готово":"Нет карты SD"):"OV5640 не найдена";
     if(date_needs_setting)message+=" / задайте дату для штампа";
     device_ui.create();last_tick=millis();
-    Serial.printf("MYLO V1.2 diagnostic=%d PSRAM=%u camera=%d AF=%d SD=%d rotation=%u camera_preview_rotation=90\n",bool(MYLO_DIAGNOSTICS),ESP.getPsramSize(),camera_ok,autofocus_ok,sd_ok,board::display_rotation);
+    board::Diagnostics.printf("MYLO V1.2 diagnostic=%d PSRAM=%u camera=%d AF=%d SD=%d rotation=%u camera_preview_rotation=90\n",bool(MYLO_DIAGNOSTICS),ESP.getPsramSize(),camera_ok,autofocus_ok,sd_ok,board::display_rotation);
 }
 void loop() {
     uint32_t now=millis(),elapsed=now-last_tick;last_tick=now;lv_tick_inc(elapsed);capture_controller.tick(elapsed);
     static bool raw=true,stable=true;static uint32_t changed=0;
     bool pressed=digitalRead(KEY1);if(pressed!=raw){raw=pressed;changed=now;}
     if(now-changed>=35&&stable!=raw){stable=raw;
-        if(!stable){++button_presses;Serial.printf("IO17 down presses=%lu\n",(unsigned long)button_presses);device_ui.shutter();}
-        else{++button_releases;Serial.printf("IO17 up releases=%lu\n",(unsigned long)button_releases);}}
+        if(!stable){++button_presses;board::Diagnostics.printf("IO17 down presses=%lu\n",(unsigned long)button_presses);device_ui.shutter();}
+        else{++button_releases;board::Diagnostics.printf("IO17 up releases=%lu\n",(unsigned long)button_releases);}}
     board::wifi_scan_tick();
     board::power_tick();
+    const auto power=board::power_status();
+    board::usb_link_tick(power);
+    // Producers only enqueue. Never touch the CDC transport on known battery
+    // power or during a logical USB detach; unknown PMU data can still be
+    // diagnosed through an otherwise healthy USB connection.
+    if((!power.available || power.source==PowerSource::Usb) && board::usb_link_attached()) board::Diagnostics.tick();
     if(transfer_mode==Transfer::Wifi)server.handleClient();
-    if(Serial.available()) {
-        const int input=Serial.read();
+    if(board::Diagnostics.available()) {
+        const int input=board::Diagnostics.read();
         if(MYLO_DIAGNOSTICS || input=='i'){
         switch(input) {
         case 'i':{
-            Serial.printf("PSRAM=%u free=%u camera=%d AF=%d SD=%d state=%d rotation=%u camera_preview_rotation=90\n",ESP.getPsramSize(),ESP.getFreePsram(),camera_ok,autofocus_ok,sd_ok,int(capture_controller.state()),board::display_rotation);
-            Serial.printf("BOARD diagnostic=%d IO17_presses=%lu IO17_releases=%lu audio_ready=%d audio_busy=%d audio_error=%d\n",bool(MYLO_DIAGNOSTICS),(unsigned long)button_presses,(unsigned long)button_releases,board::audio_ready(),board::audio_busy(),board::audio_last_error());
+            board::Diagnostics.printf("PSRAM=%u free=%u camera=%d AF=%d SD=%d state=%d rotation=%u camera_preview_rotation=90\n",ESP.getPsramSize(),ESP.getFreePsram(),camera_ok,autofocus_ok,sd_ok,int(capture_controller.state()),board::display_rotation);
+            board::Diagnostics.printf("BOARD diagnostic=%d IO17_presses=%lu IO17_releases=%lu audio_ready=%d audio_busy=%d audio_error=%d\n",bool(MYLO_DIAGNOSTICS),(unsigned long)button_presses,(unsigned long)button_releases,board::audio_ready(),board::audio_busy(),board::audio_last_error());
             board::wifi_log_status();
             board::power_log_status();
+            board::usb_link_log_status();
 #if MYLO_DIAGNOSTICS
             const auto settings=backend.settings();
-            Serial.printf("PREVIEW native=%ux%u jpeg_bytes=%u fitted=%ux%u filter=%d shakal=%u date=%d af_status=0x%02x probe_active=%d\n",diagnostic_frame_width,diagnostic_frame_height,unsigned(diagnostic_jpeg_bytes),diagnostic_preview_width,diagnostic_preview_height,int(settings.filter),settings.shakal,settings.date_stamp,diagnostic_af_status(),diagnostic_focus_active);
+            board::Diagnostics.printf("PREVIEW native=%ux%u jpeg_bytes=%u fitted=%ux%u filter=%d shakal=%u date=%d af_status=0x%02x probe_active=%d\n",diagnostic_frame_width,diagnostic_frame_height,unsigned(diagnostic_jpeg_bytes),diagnostic_preview_width,diagnostic_preview_height,int(settings.filter),settings.shakal,settings.date_stamp,diagnostic_af_status(),diagnostic_focus_active);
             diagnostic_af_registers();
 #endif
             break;}
@@ -477,15 +486,15 @@ void loop() {
         case 't':message=board::audio_play_diagnostic()?"Проверка динамика":"Динамик недоступен";break;
         case 'r':digitalWrite(AP1511B_FBC,!digitalRead(AP1511B_FBC));break;
         case 'n':
-            if(transfer_mode!=Transfer::None){Serial.println("WIFI_SCAN rejected transfer_active");message="Сначала завершите передачу";}
+            if(transfer_mode!=Transfer::None){board::Diagnostics.println("WIFI_SCAN rejected transfer_active");message="Сначала завершите передачу";}
             else message=board::wifi_begin_scan()?"Проверяем Wi-Fi":"Проверка Wi-Fi не запущена";
             break;
         case 'w':backend.start_transfer(false);device_ui.show_transfer();break;
         case 'u':backend.start_transfer(true);device_ui.show_transfer();break;
         case 'x':backend.stop_transfer();if(!backend.transfer_active())device_ui.show(UiScreen::Viewfinder);break;
         }
-        Serial.println(message.c_str());
-        }else Serial.println("Only read-only status i is enabled in main firmware");
+        board::Diagnostics.println(message.c_str());
+        }else board::Diagnostics.println("Only read-only status i is enabled in main firmware");
     }
 #if MYLO_DIAGNOSTICS
     diagnostic_focus_tick(millis());

@@ -1,3 +1,4 @@
+#include "board_diagnostics.h"
 #include "board_audio.h"
 #include "board_pins.h"
 #include <Arduino.h>
@@ -22,7 +23,7 @@ std::atomic_flag initializing=ATOMIC_FLAG_INIT;
 
 void report_error(const char* operation,esp_err_t error) {
     last_error=error;
-    Serial.printf("AUDIO error operation=%s code=%d name=%s\n",operation,int(error),esp_err_to_name(error));
+    Diagnostics.printf("AUDIO error operation=%s code=%d name=%s\n",operation,int(error),esp_err_to_name(error));
 }
 
 bool write_all(const std::int16_t* samples,std::size_t bytes,std::uint32_t started,std::size_t& written) {
@@ -50,7 +51,7 @@ void worker(void*) {
         const unsigned frames=sample_rate*request.milliseconds/1000;
         std::size_t pcm_bytes=0,tail_bytes=0;
         bool ok=true;
-        Serial.printf("AUDIO start diagnostic=%d duration_ms=%u peak=%d rate=%u channels=2\n",
+        Diagnostics.printf("AUDIO start diagnostic=%d duration_ms=%u peak=%d rate=%u channels=2\n",
                       request.diagnostic,request.milliseconds,request.peak,sample_rate);
         for(unsigned position=0;position<frames && ok;){
             const unsigned count=std::min(block_frames,frames-position);
@@ -71,7 +72,7 @@ void worker(void*) {
         }
         const auto clear_error=i2s_zero_dma_buffer(port);
         if(clear_error!=ESP_OK){report_error("clear_after_drain",clear_error);ok=false;}
-        Serial.printf("AUDIO done ok=%d diagnostic=%d pcm_bytes=%u expected=%u tail_bytes=%u elapsed_ms=%lu error=%d\n",
+        Diagnostics.printf("AUDIO done ok=%d diagnostic=%d pcm_bytes=%u expected=%u tail_bytes=%u elapsed_ms=%lu error=%d\n",
                       ok,request.diagnostic,unsigned(pcm_bytes),frames*4,unsigned(tail_bytes),
                       (unsigned long)(millis()-started),last_error.load());
         busy=false;
@@ -79,15 +80,15 @@ void worker(void*) {
 }
 
 bool enqueue(Request request) {
-    if(!ready.load()){Serial.println("AUDIO rejected not_ready");return false;}
-    if(xQueueSend(requests,&request,0)!=pdTRUE){Serial.println("AUDIO rejected queue_full");return false;}
+    if(!ready.load()){Diagnostics.println("AUDIO rejected not_ready");return false;}
+    if(xQueueSend(requests,&request,0)!=pdTRUE){Diagnostics.println("AUDIO rejected queue_full");return false;}
     return true;
 }
 } // namespace
 
 bool audio_begin() {
     if(ready.load())return true;
-    if(initializing.test_and_set()){Serial.println("AUDIO begin already_in_progress");return false;}
+    if(initializing.test_and_set()){Diagnostics.println("AUDIO begin already_in_progress");return false;}
     struct InitializationGuard {~InitializationGuard(){initializing.clear();}} guard;
     if(ready.load())return true;
     // V1.2 Q4 pulls MAX98357 SD_MODE up when this shared P-MOS gate is LOW.
@@ -114,7 +115,7 @@ bool audio_begin() {
         i2s_driver_uninstall(port);return false;
     }
     ready=true;last_error=ESP_OK;
-    Serial.println("AUDIO ready I2S1 BCLK=41 LRCLK=42 DATA=39 EN=18 active_low=1 stereo_16bit_16000");
+    Diagnostics.println("AUDIO ready I2S1 BCLK=41 LRCLK=42 DATA=39 EN=18 active_low=1 stereo_16bit_16000");
     return true;
 }
 bool audio_play_success(std::uint8_t volume,bool muted) {

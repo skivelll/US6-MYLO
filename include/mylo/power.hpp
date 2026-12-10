@@ -5,6 +5,7 @@
 namespace mylo {
 enum class PowerSource { Unknown, Usb, Battery };
 enum class ChargeState { Unknown, Held, Idle, Precharge, Charging, Complete, Fault };
+enum class BatteryWarning { Unknown, None, Low };
 struct PowerRegisters {
     std::array<std::uint8_t,0x15> values{};
     bool valid=false, adc_fresh=false, faults_valid=false;
@@ -17,6 +18,7 @@ struct PowerStatus {
     bool voltage_is_battery=false, charge_current_valid=false;
     PowerSource source=PowerSource::Unknown;
     ChargeState charge=ChargeState::Unknown;
+    BatteryWarning battery_warning=BatteryWarning::Unknown;
     std::uint16_t bat_mv=0, usb_mv=0, system_mv=0, charge_ma=0;
     std::uint16_t charge_limit_ma=0, input_limit_ma=0, target_mv=0;
     bool faults_valid=false, thermal_regulation=false;

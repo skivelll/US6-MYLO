@@ -1,4 +1,5 @@
 #include "mylo/device_ui.hpp"
+#include "mylo/battery_monitor.hpp"
 #include "mylo_loader.hpp"
 #ifndef MYLO_UI_TEST_ONLY
 #include "host_backend.hpp"
@@ -45,6 +46,32 @@ std::string status() override{if(!extra_status.empty())return extra_status;retur
 static void require(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
 static void click(DeviceUi& ui,const char* id){auto* object=ui.control(id);require(object,id); lv_obj_update_layout(object); lv_area_t area;lv_obj_get_coords(object,&area);mouse_x=(area.x1+area.x2)/2;mouse_y=(area.y1+area.y2)/2;pressed=true;pump(60);pressed=false;pump(60);}
 
+// Synthetic fixtures are exclusive to --power-demo and self-tests. The ordinary
+// HostBackend never receives these values or pretends to measure a battery.
+static PowerStatus power_demo_status(unsigned scenario) {
+    PowerStatus status;
+    if(scenario==7) return status;
+    if(scenario==8) {status.control_error=true;return status;}
+    status.available=status.adc_valid=status.battery_voltage_valid=status.system_voltage_valid=true;
+    status.source=PowerSource::Battery;status.voltage_is_battery=true;
+    status.bat_mv=3904;status.system_mv=3904;status.charge=ChargeState::Idle;status.charge_inhibited=true;
+    if(scenario==2) status.bat_mv=status.system_mv=3444;
+    if(scenario>=3) {
+        status.source=PowerSource::Usb;status.voltage_is_battery=false;
+        status.usb_voltage_valid=true;status.usb_mv=5000;status.bat_mv=4204;status.system_mv=4304;
+        status.charge=ChargeState::Held;
+    }
+    if(scenario==4) {status.charge_inhibited=false;status.charge=ChargeState::Charging;status.charge_current_valid=true;status.charge_ma=250;}
+    if(scenario==5) {status.charge_inhibited=false;status.charge=ChargeState::Complete;}
+    if(scenario==6) {status.charge=ChargeState::Fault;status.faults_valid=true;status.fault_current=0x10;}
+    BatteryMonitor monitor;
+    // Advance logical time with valid polling intervals; do not sleep ten
+    // seconds or inject Low directly, so the demo exercises real policy.
+    for(std::uint32_t elapsed=0;elapsed<=10000;elapsed+=1000) monitor.update(status,elapsed);
+    status.battery_warning=monitor.warning();
+    return status;
+}
+
 static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     click(ui,"settings");
     const char* buttons[]{"brightness","volume","mute","date","shakal","clock","power","transfer","back"};
@@ -86,8 +113,77 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     require(std::string(lv_label_get_text(ui.control("power_note"))).find("Отсоедините аккумулятор")!=std::string::npos,"charge control failure has physical recovery");
     screenshot("build/ui_power_control_error.bmp");ui.show(UiScreen::Viewfinder);pump(20);
     require(std::string(lv_label_get_text(ui.control("power_header")))=="!","control failure overrides unavailable header");
+    backend.power=power_demo_status(2);require(backend.power.battery_warning==BatteryWarning::Low,"demo qualifies sustained low via monitor");
+    ui.show(UiScreen::Power);ui.refresh();pump(20);
+    require(std::string(lv_label_get_text(ui.control("power_note"))).find("Низкое напряжение")!=std::string::npos,"low voltage advisory visible");
+    screenshot("build/ui_power_low.bmp");
+    ui.show(UiScreen::Viewfinder);ui.refresh();pump(20);
+    require(lv_obj_get_style_text_color(ui.control("power_header"),LV_PART_MAIN).full==lv_color_hex(0xFFB84D).full,"low header highlighted");
+    backend.extra_status="Ошибка записи";ui.refresh();pump(20);
+    const std::string capture_error=lv_label_get_text(ui.control("status"));
+    // LV_LABEL_LONG_DOT owns a mutable display buffer and may abbreviate it.
+    // Check the visible error, rather than demanding its unabridged source.
+    std::cout<<"POWER advisory capture status: "<<capture_error<<'\n';
+    require(capture_error.find("Ошибка")==0,"battery advisory preserves capture status");backend.extra_status.clear();
+    screenshot("build/ui_power_low_header.bmp");
+    backend.power=power_demo_status(1);ui.refresh();
+    require(lv_obj_get_style_text_color(ui.control("power_header"),LV_PART_MAIN).full==lv_color_hex(0xF8EDF2).full,"normal header clears warning color");
+    ui.show(UiScreen::Power);backend.power=power_demo_status(6);ui.refresh();pump(20);
+    require(std::string(lv_label_get_text(ui.control("power_charge")))==power_charge_text(ChargeState::Fault),"fault outranks hold");
+    require(std::string(lv_label_get_text(ui.control("power_note"))).find("Ошибка зарядника")!=std::string::npos,"fault note outranks profile notice");
+    screenshot("build/ui_power_fault.bmp");
+    backend.power=power_demo_status(4);ui.refresh();pump(20);
+    require(std::string(lv_label_get_text(ui.control("power_charge"))).find("Ток: 250 мА")!=std::string::npos,"valid measured charging current shown");
+    screenshot("build/ui_power_charging.bmp");backend.power.charge_current_valid=false;ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("power_charge"))).find("Ток:")==std::string::npos,"invalid current cleared");
+    backend.power=power_demo_status(2);ui.refresh();backend.power={};ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("power_note")))=="Измерения недоступны.","stale telemetry clears low advisory");
+    require(lv_obj_get_style_text_color(ui.control("power_bat"),LV_PART_MAIN).full==lv_color_hex(0x251D26).full,"stale telemetry clears low color");
     backend.power={};ui.show(UiScreen::Viewfinder);pump(20);
     std::cout<<"PASS power UI: unknown, USB/BAT distinction, charge hold, live refresh and touch bounds\n";
+}
+
+static int power_demo(bool snapshots) {
+    TestBackend backend;DeviceUi ui(backend);ui.create();
+    SDL_Window* window=nullptr;SDL_Renderer* renderer=nullptr;SDL_Texture* texture=nullptr;
+    const char* names[]{"", "1 battery", "2 sustained low", "3 USB hold", "4 charging", "5 complete", "6 fault", "7 no data", "8 control error"};
+    if(!snapshots) {
+        window=SDL_CreateWindow("US6:MYLO — SYNTHETIC POWER DEMO | keys 1–8, Esc to close",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,720,720,SDL_WINDOW_SHOWN);
+        if(!window) throw std::runtime_error(SDL_GetError());
+        renderer=SDL_CreateRenderer(window,-1,SDL_RENDERER_SOFTWARE);if(!renderer) throw std::runtime_error(SDL_GetError());
+        texture=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_RGB565,SDL_TEXTUREACCESS_STREAMING,240,240);if(!texture) throw std::runtime_error(SDL_GetError());
+        live_renderer=renderer;live_texture=texture;
+    }
+    const auto select=[&](unsigned scenario) {
+        backend.power=power_demo_status(scenario);ui.show(UiScreen::Power);
+        auto* root=lv_obj_get_parent(ui.control("power_source"));
+        lv_label_set_text(lv_obj_get_child(root,0),"СИМУЛЯЦИЯ ПИТАНИЯ");
+        ui.refresh();pump(20);
+        std::cout<<"SYNTHETIC "<<names[scenario]<<"; no hardware measurements or charger changes\n";
+    };
+    if(snapshots) {
+        for(unsigned scenario=1;scenario<=8;++scenario) {
+            select(scenario);const auto name="build/ui_power_demo_"+std::to_string(scenario)+".bmp";screenshot(name.c_str());
+        }
+    } else {
+        std::cout<<"SYNTHETIC power demo: 1 battery, 2 low, 3 USB hold, 4 charging, 5 complete, 6 fault, 7 missing, 8 control error; Esc closes\n";
+        select(1);bool running=true;auto previous=SDL_GetTicks();
+        while(running) {
+            SDL_Event event;
+            while(SDL_PollEvent(&event)) {
+                if(event.type==SDL_QUIT) running=false;
+                if(event.type==SDL_KEYDOWN&&!event.key.repeat) {
+                    const auto key=event.key.keysym.sym;if(key==SDLK_ESCAPE) running=false;
+                    if(key>=SDLK_1&&key<=SDLK_8) select(static_cast<unsigned>(key-SDLK_0));
+                }
+            }
+            const auto now=SDL_GetTicks();lv_tick_inc(now-previous);previous=now;
+            ui.refresh();lv_timer_handler();present_frame();SDL_Delay(5);
+        }
+    }
+    live_texture=nullptr;live_renderer=nullptr;
+    if(texture)SDL_DestroyTexture(texture);if(renderer)SDL_DestroyRenderer(renderer);if(window)SDL_DestroyWindow(window);
+    return 0;
 }
 
 static void presentation_test() {
@@ -209,10 +305,13 @@ const bool tests=argc>1&&std::string(argv[1])=="--self-test";
 const bool snapshot=argc==4&&std::string(argv[1])=="--snapshot";
 const bool identity=argc>1&&std::string(argv[1])=="--identity-preview";
 const bool identity_snapshots=argc>1&&std::string(argv[1])=="--identity-snapshot";
+const bool power_demo_live=argc>1&&std::string(argv[1])=="--power-demo";
+const bool power_demo_snapshots=argc>1&&std::string(argv[1])=="--power-demo-snapshot";
 SDL_SetMainReady();
-if(SDL_Init((tests||snapshot||identity_snapshots)?0:SDL_INIT_VIDEO)!=0)throw std::runtime_error(SDL_GetError());
+if(SDL_Init((tests||snapshot||identity_snapshots||power_demo_snapshots)?0:SDL_INIT_VIDEO)!=0)throw std::runtime_error(SDL_GetError());
 lv_init(); static std::array<lv_color_t,240*20> buffer;static lv_disp_draw_buf_t draw;lv_disp_draw_buf_init(&draw,buffer.data(),nullptr,buffer.size());static lv_disp_drv_t display;lv_disp_drv_init(&display);display.hor_res=240;display.ver_res=240;display.flush_cb=flush;display.draw_buf=&draw;lv_disp_drv_register(&display);static lv_indev_drv_t input;lv_indev_drv_init(&input);input.type=LV_INDEV_TYPE_POINTER;input.read_cb=pointer;lv_indev_drv_register(&input);
 if(identity||identity_snapshots) return identity_preview(identity_snapshots);
+if(power_demo_live||power_demo_snapshots) return power_demo(power_demo_snapshots);
 if(tests) { presentation_test(); loader_tests(); }
 if(tests){TestBackend backend;DeviceUi ui(backend);ui.create();power_ui_test(ui,backend);pump(100);const auto before_busy=lv_anim_count_running();backend.busy=true;ui.refresh();pump(50);require(ui.control("capture_loader"),"capture busy shows small loader");ui.shutter();require(backend.captures==0,"busy capture blocks second shutter");backend.busy=false;ui.refresh();pump(50);require(!ui.control("capture_loader"),"completed capture removes small loader");backend.busy=true;ui.refresh();ui.show(UiScreen::Settings);pump(50);require(!ui.control("capture_loader")&&lv_anim_count_running()==before_busy,"screen switch destroys capture loader");backend.busy=false;ui.show(UiScreen::Viewfinder);pump(100);backend.extra_status="Готово / батарея: нет данных. Очень длинное сообщение об ошибке карты памяти и дополнительных подробностях.";ui.refresh();pump(30);require(ui.control("status"),"status semantic control");lv_area_t status_area;lv_obj_get_coords(ui.control("status"),&status_area);require(status_area.y1>=156&&status_area.y2<194,"long status stays above navigation");screenshot("build/ui_long_status.bmp");backend.focus=true;ui.refresh();pump(30);lv_obj_get_coords(ui.control("status"),&status_area);lv_area_t unfocused_area;lv_obj_get_coords(ui.control("unfocused"),&unfocused_area);require(status_area.y1>=112&&status_area.y2<unfocused_area.y1,"focus error status stays above unfocused button");screenshot("build/ui_focus_failed.bmp");backend.focus=false;backend.extra_status.clear();ui.refresh();pump(30);screenshot("build/ui_viewfinder.bmp");click(ui,"filters");require(ui.screen()==UiScreen::Filters,"filter navigation");click(ui,"next_filter");screenshot("build/ui_filter.bmp");click(ui,"filter_done");require(backend.s.filter==FilterId::WarmMemory,"filter persistence");click(ui,"filters");click(ui,"next_filter");click(ui,"back");require(backend.last_filter==backend.s.filter,"cancel filter rolls back preview");click(ui,"filters");click(ui,"next_filter");backend.fail_save=true;click(ui,"filter_done");require(backend.last_filter==backend.s.filter,"failed filter commit rolls back");backend.fail_save=false;click(ui,"back");click(ui,"settings");click(ui,"brightness");require(backend.s.brightness==90,"brightness persistence");backend.fail_save=true;click(ui,"brightness");require(backend.s.brightness==90,"failed brightness stays persisted value");require(std::string(lv_label_get_text(lv_obj_get_child(ui.control("brightness"),0))).find("90")!=std::string::npos,"failed brightness label rolls back");backend.fail_save=false;screenshot("build/ui_settings.bmp");click(ui,"back");ui.shutter();require(backend.captures==1,"shutter");click(ui,"gallery");click(ui,"photo:1");click(ui,"copy");require(backend.copies==1,"save copy");click(ui,"delete");click(ui,"keep");require(backend.deletes==0,"cancel delete");click(ui,"delete");click(ui,"confirm_delete");require(backend.deletes==1,"confirm delete");ui.shutter();click(ui,"settings");click(ui,"transfer");click(ui,"usb");require(backend.transfer_active(),"USB transfer active");require(!ui.control("transfer_qr"),"USB must never show a Wi-Fi QR");require(!ui.control("wifi")&&!ui.control("usb"),"active USB has no mode-switch buttons");screenshot("build/ui_usb_transfer.bmp");ui.shutter();require(backend.captures==1,"USB blocks shutter");click(ui,"stop_transfer");click(ui,"transfer");click(ui,"wifi");require(ui.control("transfer_qr"),"wifi join QR visible");screenshot("build/ui_qr_wifi.bmp");click(ui,"qr_toggle");require(ui.control("transfer_qr"),"gallery QR visible");screenshot("build/ui_qr_gallery.bmp");backend.qr_url="http://127.0.0.1:54321/?token=0123456789abcdef0123456789abcdef";ui.show(UiScreen::Transfer);require(ui.control("transfer_qr"),"authenticated gallery QR visible");screenshot("build/ui_qr_token.bmp");ui.shutter();require(backend.captures==1,"transfer blocks shutter");backend.refuse_stop=true;click(ui,"stop_transfer");require(ui.screen()==UiScreen::Transfer,"refused eject stays transfer screen");ui.shutter();require(backend.captures==1,"refused eject keeps shutter locked");backend.refuse_stop=false;click(ui,"stop_transfer");require(!backend.transfer,"stop transfer");require(ui.screen()==UiScreen::Settings,"successful eject exits transfer");click(ui,"date");require(ui.screen()==UiScreen::Clock,"date requires explicit clock");click(ui,"set_clock");require(backend.clock,"explicit clock set");click(ui,"date");require(backend.s.date_stamp,"date persisted");click(ui,"back");backend.focus=true;ui.refresh();click(ui,"unfocused");require(backend.captures==2&&!backend.focus,"explicit unfocused shot");std::cout<<"PASS LVGL pointer input: navigation, persistence, capture, preview, delete confirmation, transfer lock\n";return 0;}
 if(argc<3){std::cerr<<"Usage: mylo_simulator <card-directory> <source.jpg>\n       mylo_simulator --self-test\n";return 2;}

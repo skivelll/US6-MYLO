@@ -3,8 +3,8 @@
   "stage": "working hardware prototype; partial acceptance",
   "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
   "installed_main": {
-    "sha256": "896f9ccc06c6953fed18d8995f1d245253d642beb8f2267508f00c30188e1ddb",
-    "bytes": 1421120,
+    "sha256": "c44a1b0cd322cf1e31a9ed17a36755c0f1ce5836a44d01b3152d6f640c57de08",
+    "bytes": 1422752,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -13,32 +13,59 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "SY6970 software charge hold, fresh one-shot telemetry and shared power UI",
-    "latest_validation": "2026-12-10 flash hash verified; COM5 camera1 freshADC hold1; boot_id=f5511f7b uptime61295 reset_reason0 before power transition; continuity and multimeter comparison pending"
+    "latest_change": "V2 USB recovery only after power return, with bounded diagnostic buffer and sole CDC writer",
+    "latest_validation": "V2 battery UI responsive per user, but boot changed3d86de53 to1167e82d with reset_reason9/BROWNOUT; no-reset acceptance failed; board fully disconnected; investigation deferred by user until recurrence"
   },
   "prepared_main": {
     "date": "2026-12-10",
-    "sha256": "896f9ccc06c6953fed18d8995f1d245253d642beb8f2267508f00c30188e1ddb",
-    "bytes": 1421120,
-    "installed": true,
-    "changes_after_installed_image": "clear ADC cache immediately on unexpected continuous mode; add boot_id/uptime/reset reason",
-    "validation": "81 host tests, native UI checks and both firmware builds passed; installed2026-12-10 with verified hash and Serial runtime"
+    "sha256": "60a0eb4afe995e12bdbd26b782973edb3692a160f2403418b0d7ab96be043f17",
+    "bytes": 1423712,
+    "installed": false,
+    "changes_after_installed_image": "Sustained low-voltage advisory, fault priority and measured-current indication; synthetic power demo; no new charger settings",
+    "validation": "104 host tests, LVGL self-test, eight demo snapshots, both firmware targets passed; independent code review; not uploaded or physically tested"
   },
   "validation": {
-    "host_tests_passed": 81,
+    "host_tests_passed": 104,
+    "usb_reconnect_experiment": {
+      "previous_trial": "USB power/UI returned, CDC failed; Windows descriptor failure code43; old boot marker unavailable, no-reset continuity inconclusive",
+      "user_report": "same PC also needed RST after reconnecting another ESP; host-only cause not established",
+      "V1_result": "failed: user reported no battery operation, boot changed44e505f7 to0ab48e81, reset_reason1; rollback restored responsive battery operation; direct cause unproven",
+      "policy": "V2 performs no mutating USB action while on battery or sourceUnknown; detach after200ms stable USB return then attach200ms later; max2 powered unmounted retries; no MCU restart",
+      "boot_id_before_cycle": "3d86de53",
+      "uptime_ms_before_cycle": 29414,
+      "physical_cable_cycle": "V1 failed; V2 user reports responsive battery UI, but captured reset_reason9/BROWNOUT and changedboot before latest cable disconnect; no-reset acceptance failed",
+      "V2_observed_boot_id": "1167e82d",
+      "V2_reset_reason_raw": 9,
+      "V2_reset_reason": "ESP_RST_BROWNOUT",
+      "next_step": "root-cause investigation deferred by user on2026-12-10 until recurrence; no photo or measurement requested now; USB and battery physically unplugged, switchOFF confirmed by user",
+      "log": "E:/US6CAM/hardware/power_20261209/usb_reconnect_v2_final/serial.log"
+    },
     "power": {
       "chip_identity": "REG14=0C, PN001",
       "user_state_at_read": "USB and battery attached, switch OFF",
-      "baseline": {"REG03": "1A", "REG04": "20", "REG06": "5E", "REG07": "9D", "REG02": "1D"},
+      "baseline": {
+        "REG03": "1A",
+        "REG04": "20",
+        "REG06": "5E",
+        "REG07": "9D",
+        "REG02": "1D"
+      },
       "configured_charge_limit_mA_not_actual_current": 2048,
       "configured_target_mV": 4208,
       "input_limit_mA": 500,
-      "charge_hold_readback": {"REG03": "0A", "REG07": "8D", "hold": true},
+      "charge_hold_readback": {
+        "REG03": "0A",
+        "REG07": "8D",
+        "hold": true
+      },
       "safety_timer_enabled": true,
       "safety_timer_hours": 12,
       "ADC_fresh": true,
       "USB_mV": 4900,
-      "SYS_mV_observed": [3644, 3664],
+      "SYS_mV_observed": [
+        3644,
+        3664
+      ],
       "cell_voltage_verified": false,
       "battery_only_verified": true,
       "battery_only_user_indicated_mV": 3960,
@@ -93,6 +120,21 @@
     "IO17": {
       "physical_presses": 1,
       "physical_releases": 1
+    },
+    "battery_indication": {
+      "scope": "software only; not installed",
+      "low_threshold_mV": 3500,
+      "low_delay_ms": 10000,
+      "recovery_threshold_mV": 3650,
+      "recovery_delay_ms": 5000,
+      "reset_after_poll_gap_ms": 3000,
+      "thresholds_provisional": true,
+      "percentage_estimated": false,
+      "automatic_shutdown": false,
+      "charger_profile_changed": false,
+      "UI_self_test": "passed",
+      "demo_scenarios": 8,
+      "hardware_validation": "pending; board disconnected; brownout investigation deferred until recurrence"
     }
   },
   "limitations": {
