@@ -8,6 +8,13 @@ public:
     virtual bool read(std::uint8_t reg,std::uint8_t& value)=0;
     virtual bool write(std::uint8_t reg,std::uint8_t value)=0;
 };
+struct ChargeTestEnd {
+    bool present=false;
+    ChargeTestResult result=ChargeTestResult::None;
+    std::uint32_t elapsed_ms=0;
+    PowerRegisters registers{};
+    std::uint32_t sequence=0;
+};
 // Unknown battery profile: inhibit charging before starting any ADC writes.
 // This is a volatile software hold, not protection when the MCU is unpowered.
 class PowerControl {
@@ -18,11 +25,12 @@ public:
     PowerStatus status(std::uint32_t now) const;
     PowerRegisters registers(std::uint32_t now) const;
     bool hold_verified() const {return hold_verified_;}
-    static constexpr std::uint32_t charge_test_duration_ms=120000;
+    static constexpr std::uint32_t charge_test_duration_ms=1800000;
     static constexpr std::uint16_t charge_test_current_ma=128,charge_test_target_mv=4096;
     bool start_charge_test(std::uint32_t now);
     bool stop_charge_test(std::uint32_t now);
     bool charge_test_active() const {return trial_active_;}
+    const ChargeTestEnd& charge_test_end() const {return trial_end_;}
     bool verified_control() const {return trial_active_?trial_verified_:hold_verified_;}
     const char* error() const {return error_;}
 private:
@@ -35,8 +43,10 @@ private:
     ChargeTestResult trial_result_=ChargeTestResult::None;
     std::uint32_t trial_started_=0;
     std::array<std::uint8_t,0x15> trial_profile_{};
+    ChargeTestEnd trial_end_{};
+    std::uint32_t trial_end_sequence_=0;
     void poll(std::uint32_t now);
-    bool finish_trial(ChargeTestResult reason);
+    bool finish_trial(ChargeTestResult reason,std::uint32_t now);
     ChargeTestResult verify_trial();
     bool read(std::uint8_t reg,std::uint8_t& value);
     bool update(std::uint8_t reg,std::uint8_t value);

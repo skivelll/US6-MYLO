@@ -327,7 +327,7 @@ public:
 #if MYLO_DIAGNOSTICS
         if(diagnostic_focus_active)return false;
 #endif
-        const bool ok=board::power_start_charge_test();message=ok?"Проверка заряда: 2 минуты":"Запуск заряда отклонён";return ok;
+        const bool ok=board::power_start_charge_test();message=ok?"Проверка заряда: до 30 минут":"Запуск заряда отклонён";return ok;
     }
     bool stop_charge_test() override {
         const bool ok=board::power_stop_charge_test();message=ok?"Заряд остановлен":"Отключите USB: заряд не проверен";return ok;

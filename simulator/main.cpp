@@ -35,7 +35,7 @@ Settings settings() override{return s;} bool save_settings(const Settings& value
 bool capture_busy() const override{return busy;}
 PowerStatus power_status() override{return power;}
 int charge_starts=0,charge_stops=0;bool refuse_charge=false;
-bool start_charge_test() override {++charge_starts;if(refuse_charge)return false;power.charge_test_active=true;power.charge_test_remaining_ms=120000;power.charge_test_result=ChargeTestResult::Running;return true;}
+bool start_charge_test() override {++charge_starts;if(refuse_charge)return false;power.charge_test_active=true;power.charge_test_remaining_ms=1800000;power.charge_test_result=ChargeTestResult::Running;return true;}
 bool stop_charge_test() override {++charge_stops;if(refuse_charge)return false;power.charge_test_active=false;power.charge_test_remaining_ms=0;power.charge_test_result=ChargeTestResult::UserStopped;return true;}
 void capture() override{if(!transfer) ++captures;} bool focus_failed() override{return focus;} void capture_unfocused() override{focus=false;++captures;} std::vector<UiPhoto> photos(uint32_t before,std::size_t) override{return before>1?std::vector<UiPhoto>{{1,"MYLO_000001"}}:std::vector<UiPhoto>{};}
 UiFrame preview(uint32_t,const Settings& value) override{last_filter=value.filter;UiFrame f;f.width=160;f.height=100; f.pixels.assign(16000,0x9cf3); return f;}
@@ -187,7 +187,11 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     backend.power.charge=ChargeState::Charging;backend.power.adc_valid=true;backend.power.charge_current_valid=true;backend.power.charge_ma=100;
     backend.power.charge_test_remaining_ms=119001;ui.refresh();pump(20);
     require(std::string(lv_label_get_text(ui.control("charge_current"))).find("100 мА")!=std::string::npos,"actual current shown separately from128mA limit");
-    require(std::string(lv_label_get_text(ui.control("charge_time"))).find("120 с")!=std::string::npos,"remaining seconds round up");
+    require(std::string(lv_label_get_text(ui.control("charge_time"))).find("02:00")!=std::string::npos,"remaining seconds round up");
+    backend.power.charge_test_remaining_ms=1799999;ui.refresh();pump(20);
+    require(std::string(lv_label_get_text(ui.control("charge_time"))).find("30:00")!=std::string::npos,"long charge countdown minutes");
+    backend.power.charge_test_remaining_ms=1001;ui.refresh();pump(20);
+    require(std::string(lv_label_get_text(ui.control("charge_time"))).find("00:02")!=std::string::npos,"final partial second rounds up");
     screenshot("build/ui_charge_running.bmp");click(ui,"charge_back");
     require(ui.screen()==UiScreen::Power&&backend.power.charge_test_active&&backend.charge_stops==0,"leaving charge screen does not extend or stop backend trial");
     click(ui,"charge");require(backend.charge_starts==1,"reopening active trial never restarts timeout");

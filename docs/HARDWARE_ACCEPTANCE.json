@@ -1,10 +1,10 @@
 {
-  "date": "2026-12-10",
+  "date": "2026-12-11",
   "stage": "working hardware prototype; partial acceptance",
   "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
   "installed_main": {
-    "sha256": "8a631318e057547133682defd00746187a771464a1073c692fe2780586b0a931",
-    "bytes": 1446224,
+    "sha256": "8e060a9b010f99665c6ae3caf0182a8555e6c5058fc115ad3313ccf92f985847",
+    "bytes": 1446704,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -13,20 +13,20 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "Fixed attended charge trial128mA/4096mV/120s; default hold and BOOT stop-before-sleep",
-    "latest_validation": "Final image flash hash verified; COM5 fresh ADC, camera1/audio_error0, CHG0/WD0, no current faults. Trial on preceding64556bfa image:100mA fresh samples, verified deadline stop, user responsive UI and no noticeable heat/smell.",
-    "boot_id": "4d82369c"
+    "latest_change": "30minute attended charge sessions with unchanged128mA/4096mV profile; immutable terminal evidence and mm:ss UI",
+    "latest_validation": "Flash hash verified; startupCHG0/WD0 freshADC/no fault; real session log: E:\\US6CAM\\hardware\\power_20261209\\long_charge_20261211\\serial.log",
+    "boot_id": "97a0634c"
   },
   "prepared_main": {
-    "date": "2026-12-10",
-    "bytes": 1446224,
-    "sha256": "8a631318e057547133682defd00746187a771464a1073c692fe2780586b0a931",
+    "date": "2026-12-11",
+    "bytes": 1446704,
+    "sha256": "8e060a9b010f99665c6ae3caf0182a8555e6c5058fc115ad3313ccf92f985847",
     "installed": true,
-    "changes_after_installed_image": "none; current source matches",
-    "validation": "135 host tests and UI passed; after final polling-only change26 controller tests and both PIO targets passed; final uploaded hash verified, default hold confirmed"
+    "changes_after_installed_image": "none; current firmware source matches",
+    "validation": "138 host tests, LVGL self-test and both PIO targets passed; independent review resolved; uploaded hash verified"
   },
   "validation": {
-    "host_tests_passed": 135,
+    "host_tests_passed": 138,
     "usb_reconnect_experiment": {
       "previous_trial": "USB power/UI returned, CDC failed; Windows descriptor failure code43; old boot marker unavailable, no-reset continuity inconclusive",
       "user_report": "same PC also needed RST after reconnecting another ESP; host-only cause not established",
@@ -275,6 +275,157 @@
         "Serial_reset_wake_reason_for_this_cycle_verified": false,
         "standby_current_measured": false
       }
+    },
+    "long_charge": {
+      "date": "2026-12-11",
+      "image": {
+        "bytes": 1446704,
+        "sha256": "8e060a9b010f99665c6ae3caf0182a8555e6c5058fc115ad3313ccf92f985847"
+      },
+      "profile": {
+        "limit_mA": 128,
+        "target_mV": 4096,
+        "precharge_mA": 64,
+        "termination_mA": 64,
+        "input_mA": 500,
+        "session_ms": 1800000
+      },
+      "battery_connected": true,
+      "switch_ON": true,
+      "case_modified": false,
+      "state": {
+        "active": "0",
+        "result": "4",
+        "remaining_ms": "0",
+        "verified": "1",
+        "current_valid": "0",
+        "measured_mA": "0",
+        "limit_mA": "128",
+        "target_mV": "4096",
+        "software_timeout_only": "1"
+      },
+      "fresh_current_mA_values": [
+        100,
+        150
+      ],
+      "active_BAT_node_mV_values": [
+        3924,
+        3944,
+        3964,
+        3984,
+        4004,
+        4024
+      ],
+      "fresh_active_samples": 712,
+      "terminal_events": [
+        {
+          "sequence": "1",
+          "result": "4",
+          "elapsed_ms": "1800001",
+          "valid": "1",
+          "adc_fresh": "1",
+          "fault_valid": "1",
+          "fault_current": "00",
+          "verified_hold": "1",
+          "03": "1a",
+          "04": "02",
+          "05": "00",
+          "06": "42",
+          "07": "8d",
+          "08": "00",
+          "0b": "b6",
+          "0e": "53",
+          "11": "97",
+          "12": "02",
+          "13": "08"
+        },
+        {
+          "sequence": "2",
+          "result": "4",
+          "elapsed_ms": "1800000",
+          "valid": "1",
+          "adc_fresh": "1",
+          "fault_valid": "1",
+          "fault_current": "00",
+          "verified_hold": "1",
+          "03": "1a",
+          "04": "02",
+          "05": "00",
+          "06": "42",
+          "07": "8d",
+          "08": "00",
+          "0b": "b6",
+          "0e": "55",
+          "11": "97",
+          "12": "02",
+          "13": "08"
+        }
+      ],
+      "runtime_boot_ids": [
+        "97a0634c"
+      ],
+      "sampled_current_fault_values": [
+        "00"
+      ],
+      "controller_termination_verified": false,
+      "latest_power": {
+        "hold": "1",
+        "available": "1",
+        "adc_fresh": "1",
+        "error": "none",
+        "source": "1",
+        "charge": "1",
+        "BAT_node_mV": "3964",
+        "battery_terminal_confirmed": "0",
+        "USB_mV": "5000",
+        "SYS_mV": "4044",
+        "charge_current_valid": "0",
+        "charge_mA": "0",
+        "config_charge_limit_mA": "128",
+        "config_target_mV": "4096",
+        "input_limit_mA": "500",
+        "fault_history": "00",
+        "fault_current": "00"
+      },
+      "log": "E:\\US6CAM\\hardware\\power_20261209\\long_charge_20261211\\serial.log",
+      "cell_temperature_measured": false,
+      "human_heat_checks": [
+        {
+          "stage": "approximately5minutes",
+          "user_UI_responsive": true,
+          "user_no_noticeable_heat_or_smell": true,
+          "case_opened": false,
+          "cell_temperature_measured": false
+        },
+        {
+          "stage": "approximately21minutes_second_check",
+          "user_UI_responsive": true,
+          "user_no_noticeable_heat_or_smell": true,
+          "case_opened": false,
+          "cell_temperature_measured": false
+        },
+        {
+          "stage": "after_first30minutes_and_second_start",
+          "user_UI_responsive": true,
+          "user_no_noticeable_heat_or_smell": true,
+          "case_opened": false,
+          "cell_temperature_measured": false
+        },
+        {
+          "stage": "approximately45minutes_total",
+          "user_UI_responsive": true,
+          "user_no_noticeable_heat_or_smell": true,
+          "case_opened": false,
+          "cell_temperature_measured": false
+        }
+      ],
+      "full_capacity_or_100percent_verified": false,
+      "limitations": [
+        "exact cell profile unknown",
+        "software session deadline, no independent30minute cutoff",
+        "NTC fixed divider; no cell temperature",
+        "hold volatile across PMU POR"
+      ]
     }
   },
   "limitations": {
@@ -284,8 +435,8 @@
     "antenna_range_gain": "not measured"
   },
   "previous_installed_main": {
-    "sha256": "e0f69d96dfd999ca3b7f797ff6ffea6edcbbd7ff1a1b57f6510fb4b36a7cb4a9",
-    "bytes": 1438992,
+    "sha256": "8a631318e057547133682defd00746187a771464a1073c692fe2780586b0a931",
+    "bytes": 1446224,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -294,8 +445,8 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "BOOT GPIO0 verified; hold2s/release deep sleep, GPIO0EXT0 wake; peripheral quiesce and retained clock flags",
-    "latest_validation": "Flash hash verified; GPIO0 probe confirmed; BOOT hold slept and press woke; Serial DEEPSLEEP/EXT0 sequence1 camera1 freshADC hold1 currentfault00 audio_error0; user UI/touch confirmed; battery-only cycle confirmed by user,3840mV/~55%",
-    "boot_id": "20702798"
+    "latest_change": "Fixed attended charge trial128mA/4096mV/120s; default hold and BOOT stop-before-sleep",
+    "latest_validation": "Final image flash hash verified; COM5 fresh ADC, camera1/audio_error0, CHG0/WD0, no current faults. Trial on preceding64556bfa image:100mA fresh samples, verified deadline stop, user responsive UI and no noticeable heat/smell.",
+    "boot_id": "4d82369c"
   }
 }

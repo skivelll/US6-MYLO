@@ -78,7 +78,7 @@ const char* charge_test_result_text(ChargeTestResult result) {
         case ChargeTestResult::Running:return "Пробная зарядка";
         case ChargeTestResult::UserStopped:return "Остановлено";
         case ChargeTestResult::Completed:return "Контроллер завершил заряд";
-        case ChargeTestResult::Expired:return "Две минуты истекли";
+        case ChargeTestResult::Expired:return "Время проверки истекло";
         case ChargeTestResult::Prerequisite:return "Условия не выполнены";
         case ChargeTestResult::IoError:return "Ошибка связи с PMU";
         case ChargeTestResult::ConfigChanged:return "Настройки изменились";

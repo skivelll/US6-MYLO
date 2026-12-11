@@ -21,13 +21,51 @@ struct TrialBus:PowerRegisterBus {
 };
 void ready(TrialBus& b,PowerControl& c,std::uint32_t now=0) {c.begin(now);b.complete();c.tick(now+250);CHECK(c.status(now+250).adc_valid);}
 int main(){
+    test("charge_end_retains_pre_stop_termination_evidence_without_reusing_it",[]{
+        TrialBus b;PowerControl c(b);ready(b,c);CHECK(!c.charge_test_end().present);
+        CHECK(c.start_charge_test(250));c.tick(500);b.complete();b.r[0xb]=0xbc;c.tick(750);
+        const auto end=c.charge_test_end();CHECK(end.present);
+        CHECK(end.result==ChargeTestResult::Completed);CHECK(end.elapsed_ms==500);
+        CHECK(end.registers.valid);CHECK(end.registers.adc_fresh);
+        CHECK(end.registers.values[3]&0x10);CHECK(((end.registers.values[0xb]>>3)&3)==3);
+        CHECK(!(b.r[3]&0x10));CHECK(c.hold_verified());
+        b.r[0xb]=0xa4;b.complete();c.tick(1000);b.complete();c.tick(1250);
+        CHECK(c.charge_test_end().registers.values[0xb]==0xbc);
+        b.r[0xe]=95;c.tick(4000);b.complete();c.tick(4250);
+        CHECK(!c.start_charge_test(4250));
+        CHECK(c.charge_test_end().present);CHECK(c.charge_test_end().result==ChargeTestResult::Completed);
+        b.r[0xe]=75;c.tick(7250);b.complete();c.tick(7500);
+        CHECK(c.start_charge_test(7500));CHECK(!c.charge_test_end().present);
+        CHECK(c.stop_charge_test(7750));CHECK(c.charge_test_end().result==ChargeTestResult::UserStopped);
+        CHECK(c.charge_test_end().elapsed_ms==250);CHECK(!c.charge_test_end().registers.adc_fresh);
+        c.begin(2000);CHECK(!c.charge_test_end().present);
+    });
+    test("long_charge_can_resume_near_cv_but_rejects_above4104mV",[]{
+        for(const auto code:{89,90,91}) {
+            TrialBus b;b.r[0xe]=static_cast<std::uint8_t>(code);PowerControl c(b);ready(b,c);
+            CHECK(c.start_charge_test(250)==(code<=90));
+        }
+    });
+    test("long_charge_trial_has_thirty_minute_bound_and_survives_old_deadline",[]{
+        CHECK(PowerControl::charge_test_duration_ms==1800000u);
+        for(const auto start:{250u,0xffff0000u}) {
+            TrialBus b;PowerControl c(b);ready(b,c,start-250);CHECK(c.start_charge_test(start));
+            for(std::uint32_t elapsed=250;elapsed<1800000;elapsed+=250) {
+                b.complete();c.tick(start+elapsed);CHECK(c.charge_test_active());
+            }
+            b.complete();c.tick(start+1799999);CHECK(c.charge_test_active());
+            CHECK(c.status(start+1799999).charge_test_remaining_ms==1);
+            c.tick(start+1800000);CHECK(!c.charge_test_active());CHECK(c.hold_verified());
+            CHECK(c.status(start+1800000).charge_test_result==ChargeTestResult::Expired);
+        }
+    });
     test("charge_trial_requires_explicit_start_then_profile_before_enable",[]{
         TrialBus b;PowerControl c(b);ready(b,c);CHECK(!c.charge_test_active());
         CHECK(c.start_charge_test(250));CHECK(c.charge_test_active());CHECK(c.verified_control());CHECK(!c.hold_verified());
         CHECK(b.r[4]==2);CHECK(b.r[5]==0);CHECK((b.r[6]&0xfc)==0x40);CHECK(b.r[8]==0);CHECK((b.r[7]&0xb8)==0x88);
         CHECK(b.writes.back().first==3);CHECK((b.writes.back().second&0x10)!=0);
         CHECK(b.enable_verified);CHECK(!b.unsafe_profile_write);CHECK(!c.status(250).adc_valid);
-        CHECK(!c.status(250).control_error);CHECK(c.status(250).charge_test_remaining_ms==120000);
+        CHECK(!c.status(250).control_error);CHECK(c.status(250).charge_test_remaining_ms==1800000);
         CHECK(c.stop_charge_test(500));CHECK(!c.charge_test_active());CHECK(c.hold_verified());CHECK(!(b.r[3]&0x10));
         CHECK(c.status(500).charge_test_result==ChargeTestResult::UserStopped);
     });
@@ -60,11 +98,11 @@ int main(){
         for(const auto start:{250u,0xffffff00u}) {
             TrialBus b;PowerControl c(b);ready(b,c,start-250);CHECK(c.start_charge_test(start));
             // Deadline check precedes ADC freshness and poll throttle.
-            c.tick(start+120000u);CHECK(!c.charge_test_active());CHECK(c.hold_verified());
-            CHECK(c.status(start+120000u).charge_test_result==ChargeTestResult::Expired);
-            c.tick(start+120250u);b.complete();c.tick(start+120500u);
+            c.tick(start+1800000u);CHECK(!c.charge_test_active());CHECK(c.hold_verified());
+            CHECK(c.status(start+1800000u).charge_test_result==ChargeTestResult::Expired);
+            c.tick(start+1800250u);b.complete();c.tick(start+1800500u);
             CHECK(!c.charge_test_active());CHECK(!(b.r[3]&0x10));
-            CHECK(c.status(start+120500u).charge_test_result==ChargeTestResult::Expired);
+            CHECK(c.status(start+1800500u).charge_test_result==ChargeTestResult::Expired);
         }
     });
     test("charge_trial_stops_on_profile_reset_usb_loss_and_current_fault",[]{

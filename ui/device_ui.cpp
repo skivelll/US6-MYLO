@@ -228,7 +228,10 @@ void DeviceUi::refresh_charge() {
     else std::snprintf(value,sizeof value,"Ток: нет измерения");
     lv_label_set_text(charge_current_,value);
     lv_label_set_text(charge_phase_,power.control_error?"Запрет не подтверждён":power_charge_text(power.available?power.charge:ChargeState::Unknown));
-    if(power.charge_test_active)std::snprintf(value,sizeof value,"Осталось: %u с",unsigned(power.charge_test_remaining_ms/1000+(power.charge_test_remaining_ms%1000!=0)));
+    if(power.charge_test_active) {
+        const auto seconds=power.charge_test_remaining_ms/1000+(power.charge_test_remaining_ms%1000!=0);
+        std::snprintf(value,sizeof value,"Осталось: %02u:%02u",unsigned(seconds/60),unsigned(seconds%60));
+    }
     else std::snprintf(value,sizeof value,"Предел: %u мА / %u.%03u В",unsigned(PowerControl::charge_test_current_ma),unsigned(PowerControl::charge_test_target_mv/1000),unsigned(PowerControl::charge_test_target_mv%1000));
     lv_label_set_text(charge_time_,value);
     if(power.control_error)lv_label_set_text(charge_note_,"Отключите USB.\nПроверка заряда прервана.");

@@ -53,6 +53,15 @@ void power_tick() {
     if(status.charge_test_result!=prior) {
         prior=status.charge_test_result;
         Diagnostics.printf("CHARGE_TEST result=%u active=%d remaining_ms=%lu verified=%d hold=%d\n",unsigned(prior),status.charge_test_active,(unsigned long)status.charge_test_remaining_ms,control.verified_control(),control.hold_verified());
+        const auto& end=control.charge_test_end();
+        static std::uint32_t logged_end=0;
+        if(end.present&&end.sequence!=logged_end) {
+            logged_end=end.sequence;
+            Diagnostics.printf("CHARGE_END sequence=%lu result=%u elapsed_ms=%lu valid=%d adc_fresh=%d fault_valid=%d fault_current=%02x verified_hold=%d",(unsigned long)end.sequence,unsigned(end.result),(unsigned long)end.elapsed_ms,end.registers.valid,end.registers.adc_fresh,end.registers.faults_valid,end.registers.fault_current,control.hold_verified());
+            for(const auto reg:{0x03,0x04,0x05,0x06,0x07,0x08,0x0b,0x0e,0x11,0x12,0x13})
+                Diagnostics.printf(" %02x=%02x",reg,end.registers.values[reg]);
+            Diagnostics.println();
+        }
     }
 }
 PowerStatus power_status() {
