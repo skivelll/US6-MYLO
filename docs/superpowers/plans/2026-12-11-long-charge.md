@@ -32,7 +32,9 @@ keep the existing controller and hardware profile. Update shared UI and diagnost
 - [x] Independent review and resolve findings; stage exact image/hash.
 
 ## Task3: Real attended session
-- [ ] Fresh baseline, verify CHG0, upload with battery unchanged, confirm startup hold.
-- [ ] User starts session; monitor voltage/current/fault/status and external heat/UI.
-- [ ] Verify terminal reason and CHG0/WD0. Record expiry separately from completion.
-- [ ] Update acceptance/status and commit evidence; no claim of full charge if not seen.
+- [x] Fresh baseline, verify CHG0, upload with battery unchanged, confirm startup hold.
+- [x] User starts session; monitor voltage/current/fault/status and external heat/UI.
+- [x] Verify terminal reason and CHG0/WD0. Record expiry separately from completion.
+- [x] Update acceptance/status and commit evidence; no claim of full charge if not seen.
+
+Closed at user request after two30min trials. Controller termination remains unverified; no third session.

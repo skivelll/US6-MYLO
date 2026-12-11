@@ -17,3 +17,6 @@ Two attended30min sessions observed; end sequences1/2 Expired at1800001/1800000m
 fresh terminal snapshots, currentfault00, CHG0/WD0 verified. Controller termination
 not observed. User external heat/smell/UI checks normal. Further session requires
 manual start; awaiting user. No full charge acceptance claimed.
+User decision:stop further sessions after the two30min trials. Long-running
+operation and timer stop accepted for this stage; PMU termination remains
+unverified and is deferred. No third session started. Final CHG0/WD0 verified.

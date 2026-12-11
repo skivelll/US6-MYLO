@@ -14,7 +14,7 @@
     "audio_error": 0,
     "wifi_mode_after_test": 0,
     "latest_change": "30minute attended charge sessions with unchanged128mA/4096mV profile; immutable terminal evidence and mm:ss UI",
-    "latest_validation": "Flash hash verified; startupCHG0/WD0 freshADC/no fault; real session log: E:\\US6CAM\\hardware\\power_20261209\\long_charge_20261211\\serial.log",
+    "latest_validation": "138 host tests, LVGL and both builds passed; flash hash verified; two30minute attended trials ended by timer with CHG0/WD0 verified, no current faults; UI/heat/smell checks normal per user. Further sessions declined; controller termination unverified. Final hold verified, no third session.",
     "boot_id": "97a0634c"
   },
   "prepared_main": {
@@ -377,8 +377,8 @@
         "charge": "1",
         "BAT_node_mV": "3964",
         "battery_terminal_confirmed": "0",
-        "USB_mV": "5000",
-        "SYS_mV": "4044",
+        "USB_mV": "4900",
+        "SYS_mV": "4024",
         "charge_current_valid": "0",
         "charge_mA": "0",
         "config_charge_limit_mA": "128",
@@ -425,7 +425,10 @@
         "software session deadline, no independent30minute cutoff",
         "NTC fixed divider; no cell temperature",
         "hold volatile across PMU POR"
-      ]
+      ],
+      "user_decision": "No further sessions; stop after two30minute trials. PMU termination deferred.",
+      "test_closed": true,
+      "third_session_started": false
     }
   },
   "limitations": {
