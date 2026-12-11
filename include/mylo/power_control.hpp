@@ -27,9 +27,16 @@ public:
     bool hold_verified() const {return hold_verified_;}
     static constexpr std::uint32_t charge_test_duration_ms=1800000;
     static constexpr std::uint16_t charge_test_current_ma=128,charge_test_target_mv=4096;
+    static constexpr std::uint32_t usb_charge_duration_ms=12u*60u*60u*1000u;
+    bool start_usb_charge(std::uint32_t now);
+    bool start_usb_charge(std::uint32_t now,std::uint32_t remaining_ms);
+    bool charging_active() const {return trial_active_;}
+    bool usb_charge_active() const {return trial_active_&&usb_session_;}
     bool start_charge_test(std::uint32_t now);
     bool stop_charge_test(std::uint32_t now);
-    bool charge_test_active() const {return trial_active_;}
+    // Verified inhibit and abandon the old ADC generation before blocking work.
+    bool prepare_work_hold(std::uint32_t now);
+    bool charge_test_active() const {return trial_active_&&!usb_session_;}
     const ChargeTestEnd& charge_test_end() const {return trial_end_;}
     bool verified_control() const {return trial_active_?trial_verified_:hold_verified_;}
     const char* error() const {return error_;}
@@ -39,6 +46,9 @@ private:
     bool hold_verified_=false,pending_=false,sampled_=false,attempted_=false;
     std::uint32_t last_poll_=0,started_=0,last_sample_=0,last_attempt_=0;
     const char* error_="not_started";
+    bool usb_session_=false;
+    std::uint32_t session_duration_ms_=charge_test_duration_ms;
+    bool start_session(std::uint32_t now,bool usb,std::uint32_t duration);
     bool trial_active_=false,trial_verified_=false;
     ChargeTestResult trial_result_=ChargeTestResult::None;
     std::uint32_t trial_started_=0;

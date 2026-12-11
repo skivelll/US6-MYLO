@@ -33,6 +33,7 @@ private:
     lv_obj_t* power_charge_ = nullptr;
     lv_obj_t* power_note_ = nullptr;
     lv_obj_t* charge_source_ = nullptr;
+    lv_obj_t* charge_title_ = nullptr;
     lv_obj_t* charge_bat_ = nullptr;
     lv_obj_t* charge_current_ = nullptr;
     lv_obj_t* charge_phase_ = nullptr;
@@ -41,6 +42,8 @@ private:
     bool charge_action_declined_ = false;
     ChargeTestResult charge_declined_result_ = ChargeTestResult::None;
     bool charge_press_valid_ = false, charge_press_stop_ = false;
+    bool charge_press_auto_ = false, charge_declined_auto_ = false;
+    UsbChargeState charge_press_state_ = UsbChargeState::Off, charge_declined_state_ = UsbChargeState::Off;
     lv_img_dsc_t image_descriptor_{};
     UiFrame frame_;
     std::vector<UiPhoto> photos_;

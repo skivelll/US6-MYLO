@@ -35,6 +35,9 @@ Settings settings() override{return s;} bool save_settings(const Settings& value
 bool capture_busy() const override{return busy;}
 PowerStatus power_status() override{return power;}
 int charge_starts=0,charge_stops=0;bool refuse_charge=false;
+int usb_charge_pauses=0,usb_charge_resumes=0;
+bool pause_usb_charge() override {++usb_charge_pauses;if(refuse_charge)return false;power.charging_active=false;power.charge=ChargeState::Held;power.usb_charge_state=UsbChargeState::Paused;return true;}
+bool resume_usb_charge() override {++usb_charge_resumes;if(refuse_charge)return false;power.charging_active=true;power.charge=ChargeState::Charging;power.usb_charge_state=UsbChargeState::Charging;return true;}
 bool start_charge_test() override {++charge_starts;if(refuse_charge)return false;power.charge_test_active=true;power.charge_test_remaining_ms=1800000;power.charge_test_result=ChargeTestResult::Running;return true;}
 bool stop_charge_test() override {++charge_stops;if(refuse_charge)return false;power.charge_test_active=false;power.charge_test_remaining_ms=0;power.charge_test_result=ChargeTestResult::UserStopped;return true;}
 void capture() override{if(!transfer) ++captures;} bool focus_failed() override{return focus;} void capture_unfocused() override{focus=false;++captures;} std::vector<UiPhoto> photos(uint32_t before,std::size_t) override{return before>1?std::vector<UiPhoto>{{1,"MYLO_000001"}}:std::vector<UiPhoto>{};}
@@ -222,6 +225,51 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     screenshot("build/ui_charge_completed.bmp");backend.power.control_error=true;ui.refresh();
     require(std::string(lv_label_get_text(ui.control("charge_note"))).find("Отключите USB")==0,"failed charge hold requests USBoff withoutJSTchanges");
     screenshot("build/ui_charge_control_error.bmp");backend.refuse_charge=false;
+    backend.power=power_demo_status(3);backend.power.bat_mv=3984;backend.power.automatic_charge_enabled=true;
+    backend.power.usb_charge_state=UsbChargeState::Waiting;ui.show(UiScreen::Charge);pump(20);
+    require(backend.usb_charge_resumes==0&&backend.usb_charge_pauses==0,"opening automatic page never controls charging");
+    require(std::string(lv_label_get_text(lv_obj_get_child(lv_obj_get_parent(ui.control("charge_source")),0)))=="Зарядка","normal charge page title");
+    require(std::string(lv_label_get_text(ui.control("charge_phase")))=="Ожидает USB","waiting state visible");
+    require(lv_obj_has_state(ui.control("charge_toggle"),LV_STATE_DISABLED),"noUSB control disabled");
+    screenshot("build/ui_usb_charge_waiting.bmp");
+    backend.power.usb_charge_state=UsbChargeState::Preparing;ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("charge_phase")))=="Проверка питания","preparing state visible");
+    backend.power.usb_charge_state=UsbChargeState::Charging;backend.power.charging_active=true;backend.power.charge=ChargeState::Charging;
+    backend.power.charge_current_valid=true;backend.power.charge_ma=100;ui.refresh();pump(20);
+    require(std::string(lv_label_get_text(ui.control("charge_time"))).find("128 мА / 4.096 В")!=std::string::npos,"automatic profile not time countdown");
+    require(std::string(lv_label_get_text(ui.control("charge_current"))).find("100 мА")!=std::string::npos,"automatic measured current distinct from configured128mA");
+    require(std::string(lv_label_get_text(ui.control("charge_note"))).find("BOOT")!=std::string::npos,"screenoff charging instruction");
+    screenshot("build/ui_usb_charge_running.bmp");
+    click(ui,"charge_toggle");require(backend.usb_charge_pauses==1&&!backend.power.charging_active,"normal charge pause invoked");
+    require(std::string(lv_label_get_text(ui.control("charge_phase")))=="Заряд на паузе","paused state visible");
+    screenshot("build/ui_usb_charge_paused.bmp");
+    backend.refuse_charge=true;click(ui,"charge_toggle");
+    require(backend.usb_charge_resumes==1&&!backend.power.charging_active,"declined resume stays paused");
+    require(std::string(lv_label_get_text(ui.control("charge_note"))).find("отклонено")!=std::string::npos,"declined normal resume visible");
+    backend.refuse_charge=false;click(ui,"charge_toggle");require(backend.usb_charge_resumes==2&&backend.power.charging_active,"explicit normal resume invoked");
+    hold_charge_button();backend.power.usb_charge_state=UsbChargeState::Complete;backend.power.charging_active=false;backend.power.charge=ChargeState::Held;ui.refresh();pressed=false;pump(60);
+    require(backend.usb_charge_pauses==1&&backend.usb_charge_resumes==2,"held pause release after completion never restarts automatic charge");
+    require(std::string(lv_label_get_text(ui.control("charge_phase"))).find("4.096")!=std::string::npos,"completion names configured target");
+    require(std::string(lv_label_get_text(ui.control("charge_note"))).find("не 100%")!=std::string::npos,"limited target completion not100percent");
+    screenshot("build/ui_usb_charge_completed.bmp");
+    backend.power.usb_charge_state=UsbChargeState::Fault;ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("charge_phase")))=="Ошибка зарядки","latched normal fault visible even with verified hold");
+    screenshot("build/ui_usb_charge_fault.bmp");
+    backend.power.usb_charge_state=UsbChargeState::TimedOut;ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("charge_phase")))=="Истекло время заряда","normal timeout distinct from completed");
+    ui.show(UiScreen::Power);pump(20);ui.refresh();pump(20);
+    require(std::string(lv_label_get_text(ui.control("power_charge")))=="Истекло время заряда","power page retains normal timeout");
+    require(std::string(lv_label_get_text(ui.control("power_note"))).find("Автоповтора нет")!=std::string::npos,"power page retains latched policy fault notice");
+    ui.show(UiScreen::Viewfinder);ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("power_header")))=="!","latched charge fault indicated in header");
+    ui.show(UiScreen::Charge);pump(20);
+    backend.power.usb_charge_state=UsbChargeState::Paused;backend.power.charge_current_valid=false;ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("charge_current"))).find("100 мА")==std::string::npos,"paused stale current cleared");
+    backend.power.charge_test_active=true;backend.power.charge_test_remaining_ms=120000;ui.refresh();pump(20);ui.refresh();
+    require(std::string(lv_label_get_text(ui.control("charge_time"))).find("02:00")!=std::string::npos,"explicit diagnostic takes priority over automatic capability");
+    const auto diagnostic_stops=backend.charge_stops,automatic_pauses=backend.usb_charge_pauses;
+    click(ui,"charge_toggle");
+    require(backend.charge_stops==diagnostic_stops+1&&backend.usb_charge_pauses==automatic_pauses,"active diagnostic uses diagnostic stop API");
     backend.power={};ui.show(UiScreen::Viewfinder);pump(20);
     std::cout<<"PASS power UI: unknown, USB/BAT distinction, charge hold, live refresh and touch bounds\n";
 }

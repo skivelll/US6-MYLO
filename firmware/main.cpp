@@ -69,6 +69,17 @@ std::uint32_t last_tick = 0;
 std::uint32_t button_presses=0,button_releases=0;
 std::uint32_t boot_presses=0,boot_releases=0;
 BootButton boot_button;
+bool display_dark=false;
+bool touch_wake_guard=false;
+bool display_loss_wait=false;
+bool capture_power_work=false,transfer_power_work=false;
+struct PowerWorkGuard {
+    bool needed,ok,retained=false;
+    explicit PowerWorkGuard(bool use=true):needed(use),ok(!use||board::power_begin_work()){}
+    ~PowerWorkGuard(){if(needed&&ok&&!retained)board::power_end_work();}
+    void retain(){retained=true;}
+};
+std::uint32_t display_loss_since=0;
 board::SleepWake sleep_wake;
 bool clock_set = false;
 bool date_needs_setting = false;
@@ -230,6 +241,7 @@ public:
             if(sound_changed)success_tone(value_);}return ok;
     }
     void capture() override {
+        if(display_dark){message="Сначала включите экран кнопкой BOOT";return;}
         if(board::power_charge_test_active()){message="Сначала остановите проверку заряда";return;}
 #if MYLO_DIAGNOSTICS
         if(diagnostic_focus_active){message="Идёт проверка фокуса";return;}
@@ -237,6 +249,7 @@ public:
         if(transfer_mode!=Transfer::None){message="Сначала завершите передачу";return;}
         if(!camera_ok){message="Камера недоступна";return;}
         if(!sd_ok){message="Нет карты SD: снимок не сохранён";return;}
+        if(!capture_power_work){if(!board::power_begin_work()){message="Зарядку не удалось приостановить";return;}capture_power_work=true;}
         if(capture_controller.state()==CaptureState::Error || capture_controller.state()==CaptureState::FocusFailed) capture_controller.cancel();
         capture_controller.press();capture_controller.release();
     }
@@ -245,7 +258,8 @@ public:
         const auto state=capture_controller.state();
         return state==CaptureState::Focusing || state==CaptureState::Capturing || state==CaptureState::Saving;
     }
-    void capture_unfocused() override {if(transfer_mode==Transfer::None&&!board::power_charge_test_active())capture_controller.accept_unfocused();}
+    void capture_unfocused() override {if(!display_dark&&transfer_mode==Transfer::None&&!board::power_charge_test_active()){
+        if(!capture_power_work){if(!board::power_begin_work())return;capture_power_work=true;}capture_controller.accept_unfocused();}}
     bool set_datetime(const std::string& text) override {
         int y,m,d,h,minute,n=0;
         if(sscanf(text.c_str(),"%d-%d-%d %d:%d%n",&y,&m,&d,&h,&minute,&n)!=5 || n!=int(text.size()) || !valid_date({y,m,d}) || h<0 || h>23 || minute<0 || minute>59)return false;
@@ -255,6 +269,7 @@ public:
     bool date_time_valid() override {return clock_set;}
     std::vector<UiPhoto> photos(std::uint32_t before=1000000,std::size_t limit=3) override {
         std::vector<UiPhoto> result;if(!sd_ok || transfer_mode!=Transfer::None)return result;
+        PowerWorkGuard work;if(!work.ok)return result;
         BusLock lock;File dir=card.open("/DCIM/100MYLO"); if(!dir)return result;
         for(File f=dir.openNextFile();f;f=dir.openNextFile()) {
             String name=f.name();auto id=parse_number(name);
@@ -266,6 +281,7 @@ public:
         }return result;
     }
     UiFrame preview(std::uint32_t id,const Settings& s) override {
+        PowerWorkGuard work(id!=0);if(!work.ok)return {};
         Image image;
         if(!id){
             if(!camera_ok||transfer_mode!=Transfer::None||capture_controller.state()!=CaptureState::Preview)return {};
@@ -288,6 +304,7 @@ public:
         return fitted;
     }
     bool save_copy(std::uint32_t id,const Settings& s) override {
+        PowerWorkGuard work;if(!work.ok)return false;
         if(!id || transfer_mode!=Transfer::None)return false;
         auto image=read_image(id);Effects effects;effects.filter=s.filter;effects.shakal=static_cast<Shakal>(s.shakal);effects.date_stamp=s.date_stamp;
         time_t now=time(nullptr);if(clock_set){auto* t=localtime(&now);effects.date=CivilDate{1900+t->tm_year,1+t->tm_mon,t->tm_mday};}
@@ -301,6 +318,7 @@ public:
     }
     bool remove_photo(std::uint32_t id) override {
         if(!id || transfer_mode!=Transfer::None || !sd_ok)return false;
+        PowerWorkGuard work;if(!work.ok)return false;
         BusLock lock;String original=photo_path(id);if(!card.exists(original))return false;
         String base=original;base.remove(base.length()-4);
         File dir=card.open("/DCIM/100MYLO");
@@ -320,6 +338,8 @@ public:
         return preview(0,value_);
     }
     PowerStatus power_status() override {return board::power_status();}
+    bool pause_usb_charge() override {const bool ok=board::power_pause_usb_charge();message=ok?"Зарядка приостановлена":"Отключите USB: запрет не проверен";return ok;}
+    bool resume_usb_charge() override {const bool ok=board::power_resume_usb_charge();message=ok?"Проверяем условия зарядки":"Возобновление отклонено";return ok;}
     bool start_charge_test() override {
         if(transfer_mode!=Transfer::None||capture_busy()||held_frame||board::wifi_scan_active()||board::audio_busy()) {
             message="Проверка заряда: устройство занято";return false;
@@ -346,7 +366,7 @@ const char* sleep_block_reason() {
     if(diagnostic_focus_active)return "focus_probe";
 #endif
     const auto power=board::power_status();
-    if(!power.available||!power.adc_valid||power.control_error||(!power.charge_inhibited&&!power.charge_test_active)||
+    if(!power.available||!power.adc_valid||power.control_error||(!power.charge_inhibited&&!power.charging_active)||
        power.source==PowerSource::Unknown||(power.faults_valid&&power.fault_current))return "power_unverified";
     return nullptr;
 }
@@ -406,16 +426,54 @@ void request_boot_sleep() {
     }
 }
 
+void wake_charge_display(const char* reason) {
+    if(!display_dark)return;
+    display_dark=false;display_loss_wait=false;touch_wake_guard=true;
+    {BusLock lock;display->displayOn();ledcWrite(2,backend.settings().brightness*255/100);}
+    device_ui.show(UiScreen::Charge);device_ui.refresh();
+    lv_obj_invalidate(lv_scr_act());
+    board::Diagnostics.printf("DISPLAY_POWER dark=0 supervised=1 reason=%s\n",reason);
+}
+void request_display_off_or_sleep() {
+    const auto power=board::power_status();
+    if(power.available&&power.source==PowerSource::Usb) {
+        const auto blocked=sleep_block_reason();
+        if(blocked){message="Экран не погашен: устройство занято";return;}
+        display_dark=true;display_loss_wait=false;
+        {BusLock lock;ledcWrite(2,0);display->displayOff();}
+        board::Diagnostics.printf("DISPLAY_POWER dark=1 supervised=1 deep_sleep=0 charge_active=%d\n",power.charging_active);
+        return;
+    }
+    request_boot_sleep();
+}
+void charge_display_tick(std::uint32_t now,const PowerStatus& power) {
+    if(!display_dark)return;
+    if(power.control_error||(power.faults_valid&&power.fault_current)||
+       power.usb_charge_state==UsbChargeState::Fault||power.usb_charge_state==UsbChargeState::TimedOut) {
+        wake_charge_display("power_error");return;
+    }
+    if(power.available&&power.source==PowerSource::Usb){display_loss_wait=false;return;}
+    if(!display_loss_wait){display_loss_wait=true;display_loss_since=now;}
+    if(power.available&&power.source==PowerSource::Battery&&power.adc_valid&&power.charge_inhibited&&!power.charging_active) {
+        request_boot_sleep();
+        // Successful deep sleep does not return. A rejected preparation must
+        // leave a visible interface, rather than an awake dark battery drain.
+        wake_charge_display("battery_sleep_rejected");return;
+    }
+    if(std::uint32_t(now-display_loss_since)>=5000)wake_charge_display("source_unverified");
+}
+
 bool BoardBackend::start_transfer(bool usb) {
     if(board::power_charge_test_active()){message="Сначала остановите проверку заряда";return false;}
     if(transfer_mode!=Transfer::None){message="Передача уже запущена";return false;}
     if(board::wifi_scan_active()){message="Дождитесь проверки Wi-Fi";return false;}
     if(usb && !sd_ok){message="USB недоступен: нет карты SD";return false;}
+    PowerWorkGuard work;if(!work.ok){message="Зарядку не удалось приостановить";return false;}
     capture_controller.cancel();release_frame();
     if(usb) {
         if(!usb_sector_count){message="USB: карта не готова";return false;}
         BusLock lock;if(!card.detach_fat()){message="USB: не удалось отключить карту";return false;}
-        host_ejected=false;transfer_mode=Transfer::Usb;msc.mediaPresent(true);
+        host_ejected=false;transfer_mode=Transfer::Usb;msc.mediaPresent(true);transfer_power_work=true;work.retain();
         message="USB: извлеките диск на ПК";return true;
     }
     char password[13];for(int i=0;i<12;++i)password[i]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[esp_random()%32];password[12]=0;
@@ -424,7 +482,7 @@ bool BoardBackend::start_transfer(bool usb) {
     wifi_payload_=std::string("WIFI:T:WPA;S:US6-MYLO;P:")+password+";;";
     gallery_url_=std::string("http://")+WiFi.softAPIP().toString().c_str()+"/";
     message=sd_ok?"Сканируйте QR на экране":"Wi-Fi готов / нет карты SD";
-    server.begin();return true;
+    server.begin();transfer_power_work=true;work.retain();return true;
 }
 void BoardBackend::stop_transfer() {
     if(transfer_mode==Transfer::Usb) {
@@ -433,6 +491,7 @@ void BoardBackend::stop_transfer() {
     }
     wifi_payload_.clear();gallery_url_.clear();
     server.stop();board::wifi_stop_access_point();transfer_mode=Transfer::None;message="Передача завершена";
+    if(transfer_power_work){transfer_power_work=false;board::power_end_work();}
 }
 void setup_web() {
     server.on("/",HTTP_GET,[]{
@@ -494,16 +553,19 @@ void setup_web() {
     server.onNotFound([]{server.send(404);});
 }
 void setup() {
+    const bool timer_usb_wake=board::sleep_probe_usb();
     sleep_wake=board::sleep_restore();
+    display_dark=timer_usb_wake;
     clock_set=sleep_wake.clock_valid;date_needs_setting=sleep_wake.date_needs_setting;
     board::Diagnostics.begin(115200);bus_mutex=xSemaphoreCreateMutex();
     pinMode(0,INPUT_PULLUP);
     pinMode(KEY1,INPUT_PULLUP);pinMode(AP1511B_FBC,OUTPUT);digitalWrite(AP1511B_FBC,LOW);
-    pinMode(LCD_BL,OUTPUT);ledcSetup(2,20000,8);ledcAttachPin(LCD_BL,2);ledcWrite(2,160);
+    pinMode(LCD_BL,OUTPUT);ledcSetup(2,20000,8);ledcAttachPin(LCD_BL,2);ledcWrite(2,display_dark?0:160);
     Wire.begin(IIC_SDA,IIC_SCL);board::power_begin();SPI.begin(SPI_SCLK,SPI_MISO,SPI_MOSI);
     {BusLock lock;display->begin();display->fillScreen(BLACK);sd_ok=card.begin(SD_CS,SPI,4000000);if(sd_ok){card.mkdir("/DCIM");card.mkdir("/DCIM/100MYLO");}}
     camera_ok=psramFound()&&camera_begin();backend.begin();
-    ledcWrite(2,backend.settings().brightness*255/100);
+    ledcWrite(2,display_dark?0:backend.settings().brightness*255/100);
+    if(display_dark){BusLock lock;display->displayOff();}
     board::audio_begin();
     msc.vendorID("US6");msc.productID("MYLO SD");msc.productRevision("0.1");
     msc.onRead([](uint32_t lba,uint32_t offset,void*buffer,uint32_t length)->int32_t{
@@ -516,11 +578,12 @@ void setup() {
     if(sd_ok&&card.sectorSize()==512){usb_sector_count=card.numSectors();if(!msc.begin(usb_sector_count,512))usb_sector_count=0;}msc.mediaPresent(false);USB.begin();setup_web();
     lv_init();static lv_color_t draw_buffer[240*20];static lv_disp_draw_buf_t draw;
     lv_disp_draw_buf_init(&draw,draw_buffer,nullptr,240*20);static lv_disp_drv_t drv;lv_disp_drv_init(&drv);drv.hor_res=240;drv.ver_res=240;drv.draw_buf=&draw;
-    drv.flush_cb=[](lv_disp_drv_t*d,const lv_area_t*a,lv_color_t*c){BusLock lock;display->draw16bitRGBBitmap(a->x1,a->y1,(uint16_t*)c,a->x2-a->x1+1,a->y2-a->y1+1);lv_disp_flush_ready(d);};lv_disp_drv_register(&drv);
+    drv.flush_cb=[](lv_disp_drv_t*d,const lv_area_t*a,lv_color_t*c){if(!display_dark){BusLock lock;display->draw16bitRGBBitmap(a->x1,a->y1,(uint16_t*)c,a->x2-a->x1+1,a->y2-a->y1+1);}lv_disp_flush_ready(d);};lv_disp_drv_register(&drv);
     static lv_indev_drv_t input;lv_indev_drv_init(&input);input.type=LV_INDEV_TYPE_POINTER;
-    input.read_cb=[](lv_indev_drv_t*,lv_indev_data_t*data){data->state=LV_INDEV_STATE_RELEASED;Wire.beginTransmission(0x15);Wire.write(0x02);
+    input.read_cb=[](lv_indev_drv_t*,lv_indev_data_t*data){data->state=LV_INDEV_STATE_RELEASED;if(display_dark)return;Wire.beginTransmission(0x15);Wire.write(0x02);
         if(Wire.endTransmission(false)!=0||Wire.requestFrom(0x15,5)!=5)return;
         uint8_t touches=Wire.read(),xh=Wire.read(),xl=Wire.read(),yh=Wire.read(),yl=Wire.read();
+        if(touch_wake_guard){if(!touches)touch_wake_guard=false;return;}
         const int raw_x=((xh&15)<<8)|xl, raw_y=((yh&15)<<8)|yl;
         board::DisplayPoint point{};
         const bool pressed=touches && board::touch_to_display(raw_x,raw_y,point);
@@ -541,13 +604,14 @@ void setup() {
     boot_button.begin(millis(),digitalRead(0)==LOW);
     board::Diagnostics.printf("BOOT_SLEEP startup reset_reason=%lu wakeup_cause=%lu ext0_wakeup=%d sequence=%lu clock_valid=%d abort_reason=%lu sleep_enabled=1\n",(unsigned long)sleep_wake.reset_reason,(unsigned long)sleep_wake.wakeup_cause,sleep_wake.boot_wakeup,(unsigned long)sleep_wake.sequence,clock_set,(unsigned long)sleep_wake.abort_reason);
     board::Diagnostics.printf("MYLO V1.2 diagnostic=%d PSRAM=%u camera=%d AF=%d SD=%d rotation=%u camera_preview_rotation=90\n",bool(MYLO_DIAGNOSTICS),ESP.getPsramSize(),camera_ok,autofocus_ok,sd_ok,board::display_rotation);
+    board::Diagnostics.printf("DISPLAY_POWER dark=%d supervised=1 timer_usb_wake=%d\n",display_dark,timer_usb_wake);
 }
 void loop() {
     uint32_t now=millis(),elapsed=now-last_tick;last_tick=now;lv_tick_inc(elapsed);capture_controller.tick(elapsed);
     bool sleep_requested=false;
     const auto boot_event=boot_button.tick(now,digitalRead(0)==LOW,sleep_block_reason()==nullptr);
     switch(boot_event) {
-        case BootButtonEvent::Pressed:++boot_presses;board::Diagnostics.printf("BOOT_INPUT gpio=0 down presses=%lu sleep_enabled=1\n",(unsigned long)boot_presses);break;
+        case BootButtonEvent::Pressed:++boot_presses;if(display_dark)wake_charge_display("boot_press");board::Diagnostics.printf("BOOT_INPUT gpio=0 down presses=%lu sleep_enabled=1\n",(unsigned long)boot_presses);break;
         case BootButtonEvent::Released:++boot_releases;board::Diagnostics.printf("BOOT_INPUT gpio=0 up releases=%lu\n",(unsigned long)boot_releases);break;
         case BootButtonEvent::HoldReady:message="Отпустите BOOT для сна";device_ui.show(UiScreen::Viewfinder);board::Diagnostics.println("BOOT_SLEEP hold_ready release_required=1");break;
         case BootButtonEvent::SleepRequested:++boot_releases;sleep_requested=true;break;
@@ -557,7 +621,7 @@ void loop() {
     static bool raw=true,stable=true;static uint32_t changed=0;
     bool pressed=digitalRead(KEY1);if(pressed!=raw){raw=pressed;changed=now;}
     if(now-changed>=35&&stable!=raw){stable=raw;
-        if(!stable){++button_presses;board::Diagnostics.printf("IO17 down presses=%lu\n",(unsigned long)button_presses);device_ui.shutter();}
+        if(!stable){++button_presses;board::Diagnostics.printf("IO17 down presses=%lu\n",(unsigned long)button_presses);if(!display_dark)device_ui.shutter();}
         else{++button_releases;board::Diagnostics.printf("IO17 up releases=%lu\n",(unsigned long)button_releases);}}
     board::wifi_scan_tick();
     board::power_tick();
@@ -570,9 +634,10 @@ void loop() {
     if(transfer_mode==Transfer::Wifi)server.handleClient();
     if(board::Diagnostics.available()) {
         const int input=board::Diagnostics.read();
-        if(MYLO_DIAGNOSTICS || input=='i' || input=='g' || input=='s'){
+        if(MYLO_DIAGNOSTICS || input=='i' || input=='g' || input=='s' || input=='p' || input=='v'){
         switch(input) {
         case 'i':{
+            board::Diagnostics.printf("DISPLAY_POWER dark=%d supervised=1 deep_sleep=0\n",display_dark);
             board::Diagnostics.printf("BOOT_INPUT gpio=0 level=%d presses=%lu releases=%lu sleep_enabled=1\n",digitalRead(0),(unsigned long)boot_presses,(unsigned long)boot_releases);
             board::Diagnostics.printf("BOOT_SLEEP startup reset_reason=%lu wakeup_cause=%lu ext0_wakeup=%d sequence=%lu clock_valid=%d abort_reason=%lu\n",(unsigned long)sleep_wake.reset_reason,(unsigned long)sleep_wake.wakeup_cause,sleep_wake.boot_wakeup,(unsigned long)sleep_wake.sequence,clock_set,(unsigned long)sleep_wake.abort_reason);
             board::Diagnostics.printf("PSRAM=%u free=%u camera=%d AF=%d SD=%d state=%d rotation=%u camera_preview_rotation=90\n",ESP.getPsramSize(),ESP.getFreePsram(),camera_ok,autofocus_ok,sd_ok,int(capture_controller.state()),board::display_rotation);
@@ -587,7 +652,9 @@ void loop() {
 #endif
             break;}
         case 'g':if(backend.start_charge_test())device_ui.show(UiScreen::Charge);board::power_log_status();break;
-        case 's':backend.stop_charge_test();board::power_log_status();break;
+        case 's':if(board::power_charge_test_active())backend.stop_charge_test();else backend.pause_usb_charge();board::power_log_status();break;
+        case 'p':backend.pause_usb_charge();board::power_log_status();break;
+        case 'v':backend.resume_usb_charge();board::power_log_status();break;
 #if MYLO_DIAGNOSTICS
         case 'a':diagnostic_focus_start();break;
 #endif
@@ -604,7 +671,7 @@ void loop() {
         case 'x':backend.stop_transfer();if(!backend.transfer_active())device_ui.show(UiScreen::Viewfinder);break;
         }
         board::Diagnostics.println(message.c_str());
-        }else board::Diagnostics.println("Main commands: i=status, g=fixed charge trial, s=stop trial");
+        }else board::Diagnostics.println("Main commands: i=status, p=pause USB, v=resume USB, g=diagnostic trial, s=stop");
     }
 #if MYLO_DIAGNOSTICS
     diagnostic_focus_tick(millis());
@@ -627,7 +694,9 @@ void loop() {
         case CommandKind::SuccessSound:success_tone(backend.settings());break;
     }
     if(capture_controller.state()==CaptureState::FocusFailed)message="Нет фокуса: повторите снимок";
-    lv_timer_handler();static uint32_t refreshed=0;if(now-refreshed>150){device_ui.refresh();refreshed=now;}
-    if(sleep_requested)request_boot_sleep();
+    if(capture_power_work&&!backend.capture_busy()){capture_power_work=false;board::power_end_work();}
+    if(!display_dark){lv_timer_handler();static uint32_t refreshed=0;if(now-refreshed>150){device_ui.refresh();refreshed=now;}}
+    if(sleep_requested)request_display_off_or_sleep();
+    charge_display_tick(millis(),board::power_status());
     delay(2);
 }

@@ -34,5 +34,7 @@ public:
     virtual PowerStatus power_status() { return {}; }
     virtual bool start_charge_test() { return false; }
     virtual bool stop_charge_test() { return false; }
+    virtual bool pause_usb_charge() { return false; }
+    virtual bool resume_usb_charge() { return false; }
 };
 }

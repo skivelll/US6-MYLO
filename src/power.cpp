@@ -72,6 +72,19 @@ const char* power_source_text(PowerSource source) {
         default:return "Питание: нет данных";
     }
 }
+const char* usb_charge_state_text(UsbChargeState state) {
+    switch(state) {
+        case UsbChargeState::Off:return "Автозаряд выключен";
+        case UsbChargeState::Waiting:return "Ожидание USB";
+        case UsbChargeState::Preparing:return "Проверка питания";
+        case UsbChargeState::Charging:return "Заряжается";
+        case UsbChargeState::Complete:return "Заряд завершён";
+        case UsbChargeState::Paused:return "Заряд приостановлен";
+        case UsbChargeState::Fault:return "Ошибка зарядки";
+        case UsbChargeState::TimedOut:return "Предел времени заряда";
+    }
+    return "Нет данных";
+}
 const char* charge_test_result_text(ChargeTestResult result) {
     switch(result) {
         case ChargeTestResult::None:return "Испытание не запущено";

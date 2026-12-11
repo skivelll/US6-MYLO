@@ -2,6 +2,7 @@
 #include "board_power.h"
 #include "board_pins.h"
 #include "mylo/power_control.hpp"
+#include "mylo/usb_charging.hpp"
 #include "mylo/battery_monitor.hpp"
 #include <Arduino.h>
 #include <Wire.h>
@@ -31,16 +32,17 @@ public:
     }
 } wire_bus;
 PowerControl control(wire_bus);
+UsbCharging usb_charging(control);
 BatteryMonitor battery_monitor;
 PowerStatus last_battery{};
 std::uint32_t last_battery_seen=0;
 bool saw_battery=false;
 std::uint32_t boot_id=0;
 }
-void power_begin() {boot_id=esp_random();battery_monitor={};control.begin(millis());}
+void power_begin() {boot_id=esp_random();battery_monitor={};usb_charging.begin(millis());}
 void power_tick() {
-    control.tick(millis());
-    const auto status=control.status(millis());
+    usb_charging.tick(millis());
+    const auto status=usb_charging.status(millis());
     battery_monitor.update(status,millis());
     if(status.source==PowerSource::Battery && status.voltage_is_battery) {
         last_battery=status;last_battery_seen=millis();saw_battery=true;
@@ -49,6 +51,11 @@ void power_tick() {
     const bool current=!control.verified_control();
     if(current&&!failed) Diagnostics.printf("POWER_CONTROL_FAILURE error=%s disconnect_usb=1\n",control.error());
     failed=current;
+    static UsbChargeState prior_usb=UsbChargeState::Off;
+    if(status.usb_charge_state!=prior_usb) {
+        prior_usb=status.usb_charge_state;
+        Diagnostics.printf("USB_CHARGE transition state=%u active=%d verified=%d hold=%d\n",unsigned(prior_usb),status.charging_active,control.verified_control(),control.hold_verified());
+    }
     static ChargeTestResult prior=ChargeTestResult::None;
     if(status.charge_test_result!=prior) {
         prior=status.charge_test_result;
@@ -65,7 +72,7 @@ void power_tick() {
     }
 }
 PowerStatus power_status() {
-    const auto now=millis();auto status=control.status(now);
+    const auto now=millis();auto status=usb_charging.status(now);
     battery_monitor.update(status,now);status.battery_warning=battery_monitor.warning();
     status.battery_percent_valid=battery_monitor.estimate_valid();
     status.battery_percent=battery_monitor.estimated_percent();return status;
@@ -80,18 +87,23 @@ bool power_verify_sleep_hold() {
         wire_bus.read(0x07,timer) && !(timer&0x30);
 }
 bool power_start_charge_test() {
-    const bool ok=control.start_charge_test(millis());
+    const bool ok=usb_charging.begin_diagnostic(millis());
     Diagnostics.printf("CHARGE_TEST start ok=%d limit_mA=%u target_mV=%u software_duration_ms=%lu\n",ok,unsigned(PowerControl::charge_test_current_ma),unsigned(PowerControl::charge_test_target_mv),(unsigned long)PowerControl::charge_test_duration_ms);
     return ok;
 }
 bool power_stop_charge_test() {
-    const bool ok=control.stop_charge_test(millis());
+    const bool ok=usb_charging.finish_diagnostic(millis());
     Diagnostics.printf("CHARGE_TEST stop ok=%d hold=%d\n",ok,control.hold_verified());return ok;
 }
 bool power_charge_test_active(){return control.charge_test_active();}
+bool power_pause_usb_charge(){const bool ok=usb_charging.pause(millis());Diagnostics.printf("USB_CHARGE pause ok=%d hold=%d\n",ok,control.hold_verified());return ok;}
+bool power_resume_usb_charge(){const bool ok=usb_charging.resume(millis());Diagnostics.printf("USB_CHARGE resume ok=%d\n",ok);return ok;}
+bool power_begin_work(){return usb_charging.begin_work(millis());}
+void power_end_work(){usb_charging.end_work(millis());}
 void power_log_status() {
     const auto now=millis();const auto raw=control.registers(now);const auto status=power_status();
     Diagnostics.printf("POWER_RUNTIME boot_id=%08lx uptime_ms=%lu reset_reason=%u\n",static_cast<unsigned long>(boot_id),static_cast<unsigned long>(now),unsigned(esp_reset_reason()));
+    Diagnostics.printf("USB_CHARGE state=%u enabled=%d active=%d diagnostic=%d verified=%d software_timeout_only=1\n",unsigned(status.usb_charge_state),status.automatic_charge_enabled,status.charging_active,status.charge_test_active,control.verified_control());
     Diagnostics.printf("CHARGE_TEST active=%d result=%u remaining_ms=%lu verified=%d current_valid=%d measured_mA=%u limit_mA=%u target_mV=%u software_timeout_only=1\n",status.charge_test_active,unsigned(status.charge_test_result),(unsigned long)status.charge_test_remaining_ms,control.verified_control(),status.charge_current_valid,status.charge_ma,status.charge_limit_ma,status.target_mv);
     const char* warning=status.battery_warning==BatteryWarning::Low?"low":
         status.battery_warning==BatteryWarning::None?"none":"unknown";

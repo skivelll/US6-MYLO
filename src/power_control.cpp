@@ -55,13 +55,13 @@ bool PowerControl::hold() {
     hold_verified_=true;return true;
 }
 void PowerControl::begin(std::uint32_t now) {
-    trial_end_={};
+    trial_end_={};usb_session_=false;session_duration_ms_=charge_test_duration_ms;
     trial_active_=trial_verified_=false;trial_result_=ChargeTestResult::None;
     raw_={};hold_verified_=pending_=sampled_=attempted_=false;
     last_poll_=now-250;error_="not_started";tick(now);
 }
 void PowerControl::tick(std::uint32_t now) {
-    if(trial_active_&&std::uint32_t(now-trial_started_)>=charge_test_duration_ms) {finish_trial(ChargeTestResult::Expired,now);return;}
+    if(trial_active_&&std::uint32_t(now-trial_started_)>=session_duration_ms_) {finish_trial(ChargeTestResult::Expired,now);return;}
     if(trial_active_&&((!sampled_&&std::uint32_t(now-trial_started_)>5000)||(sampled_&&std::uint32_t(now-last_sample_)>5000))) {finish_trial(ChargeTestResult::Stale,now);return;}
     if(std::uint32_t(now-last_poll_)<250) return;
     last_poll_=now;
@@ -143,11 +143,12 @@ PowerRegisters PowerControl::registers(std::uint32_t now) const {
 PowerStatus PowerControl::status(std::uint32_t now) const {
     auto result=decode_power(registers(now));
     result.control_error=!verified_control();
-    result.charge_test_active=trial_active_;
+    result.charging_active=trial_active_;
+    result.charge_test_active=trial_active_&&!usb_session_;
     result.charge_test_result=trial_result_;
     if(trial_active_) {
         const auto elapsed=std::uint32_t(now-trial_started_);
-        result.charge_test_remaining_ms=elapsed>=charge_test_duration_ms?0:charge_test_duration_ms-elapsed;
+        result.charge_test_remaining_ms=elapsed>=session_duration_ms_?0:session_duration_ms_-elapsed;
     }
     return result;
 }
@@ -192,7 +193,18 @@ bool PowerControl::stop_charge_test(std::uint32_t now) {
     if(!trial_active_) return hold();
     return finish_trial(ChargeTestResult::UserStopped,now);
 }
-bool PowerControl::start_charge_test(std::uint32_t now) {
+bool PowerControl::prepare_work_hold(std::uint32_t now) {
+    if(!stop_charge_test(now))return false;
+    sampled_=pending_=attempted_=false;raw_.adc_fresh=false;
+    return true;
+}
+bool PowerControl::start_charge_test(std::uint32_t now) {return start_session(now,false,charge_test_duration_ms);}
+bool PowerControl::start_usb_charge(std::uint32_t now) {return start_usb_charge(now,usb_charge_duration_ms);}
+bool PowerControl::start_usb_charge(std::uint32_t now,std::uint32_t remaining_ms) {
+    if(!remaining_ms||remaining_ms>usb_charge_duration_ms)return false;
+    return start_session(now,true,remaining_ms);
+}
+bool PowerControl::start_session(std::uint32_t now,bool usb,std::uint32_t duration) {
     if(trial_active_)return false;
     const auto s=status(now);
     if(!hold_verified_||!s.available||!s.adc_valid||s.control_error||s.source!=PowerSource::Usb||
@@ -228,6 +240,7 @@ bool PowerControl::start_charge_test(std::uint32_t now) {
     trial_end_={};
     raw_.values=trial_profile_;hold_verified_=false;
     sampled_=pending_=attempted_=false;
+    usb_session_=usb;session_duration_ms_=duration;
     trial_active_=trial_verified_=true;trial_result_=ChargeTestResult::Running;trial_started_=now;
     error_="none";return true;
 }

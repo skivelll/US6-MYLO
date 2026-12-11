@@ -10,4 +10,8 @@ bool power_verify_sleep_hold();
 bool power_start_charge_test();
 bool power_stop_charge_test();
 bool power_charge_test_active();
+bool power_pause_usb_charge();
+bool power_resume_usb_charge();
+bool power_begin_work();
+void power_end_work();
 }
