@@ -155,10 +155,10 @@ void DeviceUi::show(UiScreen screen) {
         charge_phase_=bounded_message(root_,"",94,20);controls_.push_back({"charge_phase",charge_phase_});
         charge_time_=bounded_message(root_,"",116,20);controls_.push_back({"charge_time",charge_time_});
         charge_note_=bounded_message(root_,"",138,48);lv_label_set_long_mode(charge_note_,LV_LABEL_LONG_WRAP);controls_.push_back({"charge_note",charge_note_});
-        auto* toggle=button("charge_toggle","Начать",5,194,110,event);
+        auto* toggle=button("charge_toggle","Начать",125,194,110,event);
         lv_obj_add_event_cb(toggle,charge_pointer_event,LV_EVENT_PRESSED,this);
         lv_obj_add_event_cb(toggle,charge_pointer_event,LV_EVENT_PRESS_LOST,this);
-        button("charge_back","Назад",125,194,110,event);refresh_charge();
+        button("charge_back","Назад",5,194,110,event);refresh_charge();
     }
     else if(screen==UiScreen::Transfer) {
         const auto url=backend_.transfer_url(), network=backend_.wifi_qr_payload();
@@ -242,8 +242,13 @@ void DeviceUi::refresh_power() {
 void DeviceUi::refresh_charge() {
     if(!charge_source_)return;
     const auto power=backend_.power_status();char value[256];
-    lv_label_set_text(charge_source_,power.available?power_source_text(power.source):"Питание: нет данных");
-    if(power.available&&power.adc_valid&&power.battery_voltage_valid)
+    if(normal_charge_ui(power)&&power.available&&power.source==PowerSource::Usb&&power.usb_voltage_valid) {
+        std::snprintf(value,sizeof value,"От USB: %u.%02u В",unsigned(power.usb_mv/1000),unsigned(power.usb_mv%1000/10));
+        lv_label_set_text(charge_source_,value);
+    } else lv_label_set_text(charge_source_,power.available?power_source_text(power.source):"Питание: нет данных");
+    if(normal_charge_ui(power)&&power.available&&power.adc_valid&&power.battery_voltage_valid&&power.voltage_is_battery&&power.source==PowerSource::Battery&&power.battery_percent_valid&&power.battery_percent<=100&&!power.control_error&&power.charge!=ChargeState::Fault&&!(power.faults_valid&&power.fault_current))
+        std::snprintf(value,sizeof value,"АКБ: %u.%02u В  ~%u%%",unsigned(power.bat_mv/1000),unsigned(power.bat_mv%1000/10),unsigned(power.battery_percent));
+    else if(power.available&&power.adc_valid&&power.battery_voltage_valid)
         std::snprintf(value,sizeof value,"%s: %u.%02u В",power.voltage_is_battery?"АКБ":"Вход BAT",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10));
     else std::snprintf(value,sizeof value,"BAT: нет данных");
     lv_label_set_text(charge_bat_,value);
@@ -252,7 +257,7 @@ void DeviceUi::refresh_charge() {
     if(measured)std::snprintf(value,sizeof value,"Ток: %u мА (измерен)",unsigned(power.charge_ma));
     else std::snprintf(value,sizeof value,"Ток: нет измерения");
     lv_label_set_text(charge_current_,value);
-    lv_label_set_text(charge_title_,normal_charge_ui(power)?"Зарядка":"Проверка заряда");
+    lv_label_set_text(charge_title_,normal_charge_ui(power)?"Питание":"Проверка заряда");
     if(normal_charge_ui(power)) {
         lv_label_set_text(charge_phase_,power.control_error?"Контроль не подтверждён":usb_charge_label(power.usb_charge_state));
         std::snprintf(value,sizeof value,"Предел: %u мА / %u.%03u В",unsigned(PowerControl::charge_test_current_ma),unsigned(PowerControl::charge_test_target_mv/1000),unsigned(PowerControl::charge_test_target_mv%1000));
@@ -262,7 +267,10 @@ void DeviceUi::refresh_charge() {
         else if(power.usb_charge_state==UsbChargeState::Complete)lv_label_set_text(charge_note_,"Цель: 4.096 В.\nЭто не 100% ёмкости.\nBOOT: погасить экран.");
         else if(power.usb_charge_state==UsbChargeState::Fault||power.usb_charge_state==UsbChargeState::TimedOut)lv_label_set_text(charge_note_,"Заряд остановлен.\nПроверьте питание USB.\nАвтоповтора нет.");
         else if(power.usb_charge_state==UsbChargeState::Paused)lv_label_set_text(charge_note_,"Пауза до продолжения.\nBOOT: погасить экран.");
-        else lv_label_set_text(charge_note_,"Автоматически от USB.\nBOOT: погасить экран.\nКонтроль работает.");
+        else if(!power.available)lv_label_set_text(charge_note_,"Измерения недоступны.");
+        else if(power.battery_warning==BatteryWarning::Low&&power.source==PowerSource::Battery)lv_label_set_text(charge_note_,"Низкое напряжение АКБ.\nПодключите USB.");
+        else if(power.source==PowerSource::Battery)lv_label_set_text(charge_note_,"Оценка по напряжению.\nЗаряд начнётся при\nподключении USB.");
+        else lv_label_set_text(charge_note_,"Автоматически от USB.\nВыход не прерывает заряд.\nBOOT: погасить экран.");
         auto* toggle=control("charge_toggle");
         const bool disabled=power.usb_charge_state==UsbChargeState::Complete||power.usb_charge_state==UsbChargeState::Waiting||power.usb_charge_state==UsbChargeState::Off;
         if(disabled)lv_obj_add_state(toggle,LV_STATE_DISABLED);else lv_obj_clear_state(toggle,LV_STATE_DISABLED);
@@ -323,10 +331,13 @@ void DeviceUi::action(const std::string& id) {
     else if(id.rfind("photo:",0)==0) { selected_=static_cast<uint32_t>(std::stoul(id.substr(6))); show(UiScreen::Photo); }
     else if(id=="filters"||id=="edit") { if(id=="filters") selected_=0; show(UiScreen::Filters); }
     else if(id=="settings") show(UiScreen::Settings);
-    else if(id=="power") show(UiScreen::Power);
+    else if(id=="power") {
+        charge_action_declined_=false;
+        show(normal_charge_ui(backend_.power_status())?UiScreen::Charge:UiScreen::Power);
+    }
     else if(id=="power_back") show(UiScreen::Settings);
     else if(id=="charge") {charge_action_declined_=false;show(UiScreen::Charge);}
-    else if(id=="charge_back") show(UiScreen::Power);
+    else if(id=="charge_back") show(normal_charge_ui(backend_.power_status())?UiScreen::Settings:UiScreen::Power);
     else if(id=="charge_toggle") {
         if(!charge_press_valid_)return;
         const bool stop=charge_press_stop_;charge_press_valid_=false;

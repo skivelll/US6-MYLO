@@ -1,10 +1,10 @@
 {
-  "date": "2026-12-11",
+  "date": "2026-12-12",
   "stage": "working hardware prototype; partial acceptance",
   "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
   "installed_main": {
-    "sha256": "63bd532bae6f40751c5d033e2bc05c488623f40fad9569bca638dda11f484156",
-    "bytes": 1453632,
+    "sha256": "53866e53ebe7a0dc78d6a08de7ad8b6e9ad693fdc213d9c43cd375855577edb8",
+    "bytes": 1454336,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -13,17 +13,17 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "Automatic128mA/4096mV USB charging, pause/resume and supervised display-off;10s read-only USB probe in battery deep sleep",
-    "latest_validation": "150host/LVGL/bothPIO pass; flashhashverified; autostart100mA, UIpauseCHG0/resume, darkfresh100mA, BOOT UI/touch; physicalUSB removal remaineddark, USBreturn withoutbuttons causedDEEPSLEEP/TIMER4 dark1 autostart100mA fault00; BOOTrestoredUI/touch. Handoffnormalchargingactive.",
-    "boot_id": "c5a37c2d"
+    "latest_change": "Unified Power UI; Back left, charge control right; source and screen logging",
+    "latest_validation": "Flash hash verified; automatic 100 mA, fault00. Power open and back active=1, fresh 100 mA after exit.",
+    "boot_id": "8752c7e5"
   },
   "prepared_main": {
-    "date": "2026-12-11",
-    "bytes": 1453632,
-    "sha256": "63bd532bae6f40751c5d033e2bc05c488623f40fad9569bca638dda11f484156",
+    "date": "2026-12-12",
+    "bytes": 1454336,
+    "sha256": "53866e53ebe7a0dc78d6a08de7ad8b6e9ad693fdc213d9c43cd375855577edb8",
     "installed": true,
     "changes_after_installed_image": "none; firmware source matches",
-    "validation": "150 host tests, LVGLUI, both firmware builds; review P2 slowmedia fixed with tested nested holds and preserved12h absolutebudget"
+    "validation": "150 host tests, LVGL self-test and mylo build passed"
   },
   "validation": {
     "host_tests_passed": 150,
@@ -554,6 +554,32 @@
       ],
       "hardware_feature_checks_passed": true,
       "handoff_state": "USB connected, battery connected switchON, screen on, normal automatic charge active; unchanged128mA/4096mV"
+    },
+    "power_ui_20261212": {
+      "artifacts": "E:/US6CAM/hardware/power_20261209/termination_20261212_1797102850022_com_ui",
+      "before_usb": "User reported 3.88 V, ~60%",
+      "old_ui": "Pause request after 37 s; exact touch unknown",
+      "new_ui": "User confirmed single page and exit. POWER_UI open and back state=3 active=1. No charging policy change.",
+      "natural_termination_observed": false,
+      "active_ms": [
+        406546,
+        3108321
+      ],
+      "measured_100mA_samples": 693,
+      "bat_node_mv_range": [
+        3984,
+        4104
+      ],
+      "fault_current": "00",
+      "navigation_pairs_active": 2,
+      "stop_reason": "Serial pause twice: observer partial line false alarm (fixed by buffering raw lines), then attended limit at 23:20",
+      "last_active_reg0b": "b6",
+      "after_pause": {
+        "03": "0a",
+        "07": "8d",
+        "0b": "a6",
+        "verified_hold": true
+      }
     }
   },
   "limitations": {

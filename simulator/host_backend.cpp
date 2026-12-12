@@ -55,6 +55,11 @@ public:
             status_="Задайте дату для штампа";
         }
     }
+    PowerStatus power_status() override {
+        PowerStatus status;
+        status.automatic_charge_enabled=true; // Same navigation, without simulated measurements.
+        return status;
+    }
     Settings settings() override { return settings_; }
     bool save_settings(const Settings& value) override {
         const auto candidate=normalize_settings(value);

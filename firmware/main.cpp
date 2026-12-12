@@ -338,8 +338,14 @@ public:
         return preview(0,value_);
     }
     PowerStatus power_status() override {return board::power_status();}
-    bool pause_usb_charge() override {const bool ok=board::power_pause_usb_charge();message=ok?"Зарядка приостановлена":"Отключите USB: запрет не проверен";return ok;}
-    bool resume_usb_charge() override {const bool ok=board::power_resume_usb_charge();message=ok?"Проверяем условия зарядки":"Возобновление отклонено";return ok;}
+    bool pause_usb_charge() override {
+        board::Diagnostics.println("USB_CHARGE request=pause source=touch");
+        return board::power_pause_usb_charge();
+    }
+    bool resume_usb_charge() override {
+        board::Diagnostics.println("USB_CHARGE request=resume source=touch");
+        return board::power_resume_usb_charge();
+    }
     bool start_charge_test() override {
         if(transfer_mode!=Transfer::None||capture_busy()||held_frame||board::wifi_scan_active()||board::audio_busy()) {
             message="Проверка заряда: устройство занято";return false;
@@ -626,6 +632,12 @@ void loop() {
     board::wifi_scan_tick();
     board::power_tick();
     const auto power=board::power_status();
+    static auto previous_screen=device_ui.screen();
+    if(previous_screen!=device_ui.screen()){
+        if(previous_screen==UiScreen::Charge||device_ui.screen()==UiScreen::Charge)
+            board::Diagnostics.printf("POWER_UI %s state=%u active=%d\n",device_ui.screen()==UiScreen::Charge?"open":"back",unsigned(power.usb_charge_state),power.charging_active);
+        previous_screen=device_ui.screen();
+    }
     board::usb_link_tick(power);
     // Producers only enqueue. Never touch the CDC transport on known battery
     // power or during a logical USB detach; unknown PMU data can still be
@@ -652,9 +664,9 @@ void loop() {
 #endif
             break;}
         case 'g':if(backend.start_charge_test())device_ui.show(UiScreen::Charge);board::power_log_status();break;
-        case 's':if(board::power_charge_test_active())backend.stop_charge_test();else backend.pause_usb_charge();board::power_log_status();break;
-        case 'p':backend.pause_usb_charge();board::power_log_status();break;
-        case 'v':backend.resume_usb_charge();board::power_log_status();break;
+        case 's':if(board::power_charge_test_active()){backend.stop_charge_test();board::power_log_status();break;} [[fallthrough]];
+        case 'p':board::Diagnostics.println("USB_CHARGE request=pause source=serial");board::power_pause_usb_charge();board::power_log_status();break;
+        case 'v':board::Diagnostics.println("USB_CHARGE request=resume source=serial");board::power_resume_usb_charge();board::power_log_status();break;
 #if MYLO_DIAGNOSTICS
         case 'a':diagnostic_focus_start();break;
 #endif
