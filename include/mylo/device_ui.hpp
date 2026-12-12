@@ -52,6 +52,11 @@ private:
     bool last_focus_failed_ = false;
     bool qr_network_ = false;
     std::uint32_t last_live_tick_ = 0;
+    bool panel_open_ = false;
+    std::uint32_t panel_tick_ = 0, notice_tick_ = 0;
+    std::string last_notice_;
+    void set_panel(bool open);
+    void build_viewfinder();
     std::vector<std::pair<std::string, lv_obj_t*>> controls_;
     lv_obj_t* button(const char* id, const char* text, int x, int y, int width, lv_event_cb_t callback);
     void text(const char* value, int x, int y, int width);

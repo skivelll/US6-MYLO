@@ -19,11 +19,11 @@
   },
   "prepared_main": {
     "date": "2026-12-12",
-    "bytes": 1454336,
-    "sha256": "53866e53ebe7a0dc78d6a08de7ad8b6e9ad693fdc213d9c43cd375855577edb8",
-    "installed": true,
-    "changes_after_installed_image": "none; firmware source matches",
-    "validation": "150 host tests, LVGL self-test and mylo build passed"
+    "bytes": 1456384,
+    "sha256": "709a65ce935896ef963b79b5f3d318b398ed2f59adfcc7ff29c4f73cb8b21121",
+    "installed": false,
+    "changes_after_installed_image": "Full-height viewfinder, tap overlay, display and touch rotated 180 degrees; compensation for live sensor",
+    "validation": "151 host tests, LVGL self-test, portrait and landscape snapshots, mylo and diagnostics builds. Physical orientation unverified."
   },
   "validation": {
     "host_tests_passed": 150,

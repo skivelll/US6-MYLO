@@ -31,12 +31,20 @@ std::vector<std::uint8_t> source_bytes(const std::string& path) {
         if(!stream || !decode_jpeg(bytes)) throw std::runtime_error("Invalid source JPEG");
         return bytes;
     }
-    Image sample; sample.width=640; sample.height=480; sample.pixels.resize(640*480);
-    for(int y=0;y<480;++y) for(int x=0;x<640;++x) {
-        int r=100+x/6,g=80+y/4,b=180-y/5;
-        if(y>300) {r=50+x/10;g=100+x/8;b=70;}
-        if((x-450)*(x-450)+(y-110)*(y-110)<2500) {r=248;g=220;b=150;}
-        sample.pixels[y*640+x]=static_cast<std::uint16_t>((r*31/255)<<11|(g*63/255)<<5|(b*31/255));
+    // Portrait fixture matches the mounted camera. Imported JPEGs keep their own aspect.
+    Image sample{480,640,std::vector<std::uint16_t>(480*640)};
+    for(int y=0;y<sample.height;++y) for(int x=0;x<sample.width;++x) {
+        int r=104+y/3,g=100+y/5,b=175+y/12;
+        if((x-324)*(x-324)+(y-210)*(y-210)<64*64) {r=255;g=232;b=181;}
+        if(y>294+std::abs(x-96)/3||y>275+std::abs(x-396)/2){r=128;g=95;b=150;}
+        if(y>347+std::abs(x-250)/4){r=86;g=73;b=122;}
+        if(y>394) {
+            const int wave=((x/9+y*7)%13<5)?14:0;
+            r=168-(y-394)/3+wave;g=132-(y-394)/4+wave;b=174-(y-394)/5+wave;
+            if(std::abs(x-324)<18+(y-394)/6&&wave) {r=250;g=191;b=161;}
+        }
+        if(y>490+x/3||y>565+(480-x)/4){r=48;g=40;b=78;}
+        sample.pixels[y*sample.width+x]=static_cast<std::uint16_t>((r*31/255)<<11|(g*63/255)<<5|(b*31/255));
     }
     auto jpeg=encode_jpeg(sample);
     if(!jpeg) throw std::runtime_error("Cannot generate simulator source");
@@ -122,7 +130,7 @@ public:
         else {
             const auto source=decode_jpeg(source_);
             if(!source) return {};
-            result=apply_effects(source.image,effects(settings),190);
+            result=apply_effects(source.image,effects(settings),240);
         }
         if(!result) {status_=settings.date_stamp&&!date_time_valid()?"Сначала задайте дату":"Не удалось открыть фото";return {};}
         return {std::move(result.image.pixels),result.image.width,result.image.height};

@@ -39,7 +39,7 @@
 
 using namespace mylo;
 Arduino_DataBus* display_bus = new Arduino_HWSPI(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI, -1);
-Arduino_GFX* display = new Arduino_ST7789(display_bus, LCD_RST, board::display_rotation, true,
+Arduino_GFX* display = new Arduino_ST7789(display_bus, LCD_RST, board::panel_rotation, true,
                                         board::display_edge, board::display_edge);
 SemaphoreHandle_t bus_mutex;
 struct BusLock { BusLock(){ xSemaphoreTake(bus_mutex, portMAX_DELAY); } ~BusLock(){xSemaphoreGive(bus_mutex);} };
@@ -293,11 +293,13 @@ public:
             auto rotated=rotate_clockwise(image);
             if(!rotated){message="Не удалось повернуть кадр";return {};}
             image=std::move(rotated.image);
+            // The sensor turns with the case. Compensate before adding upright text.
+            std::reverse(image.pixels.begin(),image.pixels.end());
         }else image=read_image(id);
         Effects effects;effects.filter=s.filter;effects.shakal=static_cast<Shakal>(s.shakal);effects.date_stamp=s.date_stamp;
         time_t now=time(nullptr);if(clock_set){auto* t=localtime(&now);effects.date=CivilDate{1900+t->tm_year,1+t->tm_mon,t->tm_mday};}
         auto filtered=apply_effects(image,effects);if(!filtered){message="Не удалось обработать";return {};}
-        auto fitted=fit_frame(std::move(filtered.image));
+        auto fitted=id?fit_frame(std::move(filtered.image)):fit_frame(std::move(filtered.image),240,240);
 #if MYLO_DIAGNOSTICS
         if(!id){diagnostic_preview_width=fitted.width;diagnostic_preview_height=fitted.height;}
 #endif
@@ -584,7 +586,18 @@ void setup() {
     if(sd_ok&&card.sectorSize()==512){usb_sector_count=card.numSectors();if(!msc.begin(usb_sector_count,512))usb_sector_count=0;}msc.mediaPresent(false);USB.begin();setup_web();
     lv_init();static lv_color_t draw_buffer[240*20];static lv_disp_draw_buf_t draw;
     lv_disp_draw_buf_init(&draw,draw_buffer,nullptr,240*20);static lv_disp_drv_t drv;lv_disp_drv_init(&drv);drv.hor_res=240;drv.ver_res=240;drv.draw_buf=&draw;
-    drv.flush_cb=[](lv_disp_drv_t*d,const lv_area_t*a,lv_color_t*c){if(!display_dark){BusLock lock;display->draw16bitRGBBitmap(a->x1,a->y1,(uint16_t*)c,a->x2-a->x1+1,a->y2-a->y1+1);}lv_disp_flush_ready(d);};lv_disp_drv_register(&drv);
+    drv.flush_cb=[](lv_disp_drv_t* d,const lv_area_t* a,lv_color_t* pixels){
+        if(!display_dark) {
+            const int width=lv_area_get_width(a),height=lv_area_get_height(a);
+            // Partial rendering owns a disposable 20-row buffer until flush_ready.
+            auto origin=board::turn_tile(a->x2,a->y2,pixels,width*height);
+            BusLock lock;
+            display->draw16bitRGBBitmap(origin.x,origin.y,
+                reinterpret_cast<uint16_t*>(pixels),width,height);
+        }
+        lv_disp_flush_ready(d);
+    };
+    lv_disp_drv_register(&drv);
     static lv_indev_drv_t input;lv_indev_drv_init(&input);input.type=LV_INDEV_TYPE_POINTER;
     input.read_cb=[](lv_indev_drv_t*,lv_indev_data_t*data){data->state=LV_INDEV_STATE_RELEASED;if(display_dark)return;Wire.beginTransmission(0x15);Wire.write(0x02);
         if(Wire.endTransmission(false)!=0||Wire.requestFrom(0x15,5)!=5)return;
@@ -609,7 +622,7 @@ void setup() {
     device_ui.create();last_tick=millis();
     boot_button.begin(millis(),digitalRead(0)==LOW);
     board::Diagnostics.printf("BOOT_SLEEP startup reset_reason=%lu wakeup_cause=%lu ext0_wakeup=%d sequence=%lu clock_valid=%d abort_reason=%lu sleep_enabled=1\n",(unsigned long)sleep_wake.reset_reason,(unsigned long)sleep_wake.wakeup_cause,sleep_wake.boot_wakeup,(unsigned long)sleep_wake.sequence,clock_set,(unsigned long)sleep_wake.abort_reason);
-    board::Diagnostics.printf("MYLO V1.2 diagnostic=%d PSRAM=%u camera=%d AF=%d SD=%d rotation=%u camera_preview_rotation=90\n",bool(MYLO_DIAGNOSTICS),ESP.getPsramSize(),camera_ok,autofocus_ok,sd_ok,board::display_rotation);
+    board::Diagnostics.printf("MYLO V1.2 diagnostic=%d PSRAM=%u camera=%d AF=%d SD=%d rotation=%u camera_preview_rotation=270\n",bool(MYLO_DIAGNOSTICS),ESP.getPsramSize(),camera_ok,autofocus_ok,sd_ok,board::display_rotation);
     board::Diagnostics.printf("DISPLAY_POWER dark=%d supervised=1 timer_usb_wake=%d\n",display_dark,timer_usb_wake);
 }
 void loop() {
@@ -652,7 +665,7 @@ void loop() {
             board::Diagnostics.printf("DISPLAY_POWER dark=%d supervised=1 deep_sleep=0\n",display_dark);
             board::Diagnostics.printf("BOOT_INPUT gpio=0 level=%d presses=%lu releases=%lu sleep_enabled=1\n",digitalRead(0),(unsigned long)boot_presses,(unsigned long)boot_releases);
             board::Diagnostics.printf("BOOT_SLEEP startup reset_reason=%lu wakeup_cause=%lu ext0_wakeup=%d sequence=%lu clock_valid=%d abort_reason=%lu\n",(unsigned long)sleep_wake.reset_reason,(unsigned long)sleep_wake.wakeup_cause,sleep_wake.boot_wakeup,(unsigned long)sleep_wake.sequence,clock_set,(unsigned long)sleep_wake.abort_reason);
-            board::Diagnostics.printf("PSRAM=%u free=%u camera=%d AF=%d SD=%d state=%d rotation=%u camera_preview_rotation=90\n",ESP.getPsramSize(),ESP.getFreePsram(),camera_ok,autofocus_ok,sd_ok,int(capture_controller.state()),board::display_rotation);
+            board::Diagnostics.printf("PSRAM=%u free=%u camera=%d AF=%d SD=%d state=%d rotation=%u camera_preview_rotation=270\n",ESP.getPsramSize(),ESP.getFreePsram(),camera_ok,autofocus_ok,sd_ok,int(capture_controller.state()),board::display_rotation);
             board::Diagnostics.printf("BOARD diagnostic=%d IO17_presses=%lu IO17_releases=%lu audio_ready=%d audio_busy=%d audio_error=%d\n",bool(MYLO_DIAGNOSTICS),(unsigned long)button_presses,(unsigned long)button_releases,board::audio_ready(),board::audio_busy(),board::audio_last_error());
             board::wifi_log_status();
             board::power_log_status();
