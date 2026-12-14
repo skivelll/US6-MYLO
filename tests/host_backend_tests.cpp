@@ -12,6 +12,28 @@ struct Card {
     ~Card(){std::error_code ec;fs::remove_all(root,ec);}
 };
 int main(){
+    test("date_is_bound_to_photo_even_after_clock_change_restart_and_missing_metadata",[]{
+        Card card;
+        auto backend=create_backend(card.root.string(),"");
+        CHECK(backend->set_datetime("2026-12-01 12:00"));
+        backend->capture();
+        auto settings=backend->settings();settings.date_stamp=true;
+        auto first=backend->preview(1,settings);CHECK(!first.pixels.empty());
+        CHECK(backend->set_datetime("2026-12-02 12:00"));
+        CHECK(backend->preview(1,settings).pixels==first.pixels);
+        backend.reset();backend=create_backend(card.root.string(),"");
+        CHECK(backend->has_shoot_date(1));
+        CHECK(backend->save_copy(1,settings));
+        const auto datefile=card.root/"DCIM/100MYLO/MYLO_000001.JPG.date";
+        CHECK(fs::file_size(datefile)==10);
+        std::ofstream(datefile)<<"2026-02-29";
+        CHECK(!backend->has_shoot_date(1));
+        CHECK(!backend->save_copy(1,settings));
+        CHECK(!backend->preview(1,settings).pixels.empty());
+        settings.date_stamp=false;CHECK(backend->save_copy(1,settings));
+        CHECK(backend->remove_photo(1));CHECK(!fs::exists(datefile));
+        backend->capture();CHECK(!backend->has_shoot_date(1));
+    });
     test("settings_persist_and_write_failure_does_not_change_active_settings",[]{
         Card card;
         {auto backend=create_backend(card.root.string(),"");

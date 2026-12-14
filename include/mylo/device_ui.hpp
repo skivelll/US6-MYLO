@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 namespace mylo {
-enum class UiScreen { Viewfinder, Gallery, Photo, Filters, Settings, Transfer, DeleteConfirm, Clock, Power, Charge };
+enum class UiScreen { Viewfinder, Gallery, Photo, Filters, Settings, Transfer, DeleteConfirm, Clock, Power, Charge, UndatedCopy };
 class DeviceUi {
 public:
     explicit DeviceUi(UiBackend& backend) : backend_(backend) {}
@@ -63,6 +63,7 @@ private:
     void frame(UiFrame image, int y, int height);
     void save_settings();
     void refresh_power();
+    void refresh_storage();
     void refresh_charge();
     static void event(lv_event_t* event);
     static void charge_pointer_event(lv_event_t* event);

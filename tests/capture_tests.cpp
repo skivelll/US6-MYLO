@@ -1,4 +1,5 @@
 #include "mylo/capture.hpp"
+#include "mylo/shutter.hpp"
 #include "test.hpp"
 using namespace mylo;
 
@@ -11,10 +12,37 @@ int main() {
         camera.focus_result(id, true);
         CHECK(camera.commands().at(0).kind == CommandKind::Capture);
         camera.capture_result(id, true);
-        CHECK(camera.commands().at(0).kind == CommandKind::Save);
+        camera.capture_result(id, true); // duplicate frame callback
+        const auto queued=camera.commands();
+        CHECK(queued.size()==2);
+        CHECK(queued[0].kind == CommandKind::ShutterSound);
+        CHECK(queued[1].kind == CommandKind::Save);
         camera.save_result(id, true);
         CHECK(camera.state() == CaptureState::Preview);
-        CHECK(camera.commands().at(0).kind == CommandKind::SuccessSound);
+        CHECK(camera.commands().empty());
+    });
+    test("shutter_respects_volume_mute_and_clip_bounds", [] {
+        CHECK(shutter_peak(100,true)==0);
+        CHECK(shutter_peak(0,false)==0);
+        CHECK(shutter_peak(50,false)*2==shutter_peak(100,false));
+        const int peak=shutter_peak(255,false);
+        CHECK(peak==4096);
+        bool audible=false;
+        for(unsigned n=0;n<shutter_frames;++n){
+            const auto v=shutter_sample(n,peak);
+            CHECK(v>=-peak&&v<=peak);
+            audible|=v!=0;
+        }
+        CHECK(audible);
+        CHECK(shutter_sample(0,peak)==0);
+        CHECK(shutter_sample(shutter_frames-1,peak)==0);
+    });
+    test("cancel_before_dispatch_drops_shutter_and_save", [] {
+        CaptureController c;
+        c.press(); c.commands(); c.focus_result(c.operation(),true); c.commands();
+        c.capture_result(c.operation(),true); c.cancel();
+        auto commands=c.commands();
+        CHECK(commands.size()==1&&commands[0].kind==CommandKind::Cancel);
     });
     test("held_button_requires_release", [] {
         CaptureController c;
@@ -53,7 +81,8 @@ int main() {
     test("failed_write_never_sounds_success_and_can_retry", [] {
         CaptureController c;
         c.press(); const auto id = c.operation(); c.commands();
-        c.focus_result(id, true); c.commands(); c.capture_result(id, true); c.commands();
+        c.focus_result(id, true); c.commands(); c.capture_result(id, true);
+        CHECK(c.commands().at(0).kind==CommandKind::ShutterSound);
         c.save_result(id, false);
         CHECK(c.error() == CaptureError::SaveFailed);
         CHECK(c.commands().empty());

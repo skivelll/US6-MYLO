@@ -64,6 +64,9 @@ void CaptureController::capture_result(std::uint64_t id, bool success) {
     if (!matches(id, CaptureState::Capturing)) return;
     if (success) {
         state_ = CaptureState::Saving;
+        // The final frame is immutable. Signal that the camera may move,
+        // independently of the eventual result of the SD write.
+        emit(CommandKind::ShutterSound);
         emit(CommandKind::Save);
     } else {
         state_ = CaptureState::Error;
@@ -74,7 +77,6 @@ void CaptureController::save_result(std::uint64_t id, bool success) {
     if (!matches(id, CaptureState::Saving)) return;
     if (success) {
         state_ = CaptureState::Preview;
-        emit(CommandKind::SuccessSound);
     } else {
         state_ = CaptureState::Error;
         error_ = CaptureError::SaveFailed;

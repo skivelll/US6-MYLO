@@ -9,7 +9,7 @@ def main():
     output=ROOT/'build/ui';output.mkdir(parents=True,exist_ok=True)
     env=os.environ.copy();env['ZIG_GLOBAL_CACHE_DIR']=str(ROOT/'.tools/zig-cache');env['ZIG_LOCAL_CACHE_DIR']=str(ROOT/'.tools/zig-local-cache')
     cpp=compiler();cc=cpp[:-1]+['cc'] if cpp[-1]=='c++' else ['clang' if 'clang' in cpp[0] else 'gcc']
-    includes=['-I',str(ROOT/'include'),'-I',str(ROOT/'ui'),'-I',str(lv),'-I',str(sdl/'include/SDL2'),'-DLV_CONF_INCLUDE_SIMPLE','-DLV_LVGL_H_INCLUDE_SIMPLE']
+    includes=['-I',str(ROOT/'include'),'-I',str(ROOT/'ui'),'-I',str(lv),'-I',str(sdl/'include/SDL2'),'-DLV_CONF_INCLUDE_SIMPLE','-DLV_LVGL_H_INCLUDE_SIMPLE','-DMYLO_SDL_AUDIO']
     sources=list((lv/'src').rglob('*.c'))+[ROOT/'ui/mylo_font.c']
     def one(source):
         obj=output/(hashlib.sha1((str(source)+(ROOT/'ui/lv_conf.h').read_text()).encode()).hexdigest()+'.o')

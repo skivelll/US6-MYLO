@@ -77,8 +77,8 @@ int main(int argc, char** argv) {
                     controller.save_result(command.operation, static_cast<bool>(result));
                     break;
                 }
-                case CommandKind::SuccessSound:
-                    std::cout << "Success notification (no real speaker)\n"; break;
+                case CommandKind::ShutterSound:
+                    std::cout << "Frame captured (simulated shutter)\n"; break;
                 case CommandKind::Cancel: break;
                 }
             }

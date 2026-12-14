@@ -57,8 +57,8 @@ def main():
     args = parser.parse_args()
     root = args.output.resolve()
     require(not root.exists(), "Choose a new output directory")
-    executable = run.build("photo_flow_probe", run.SOURCES["host_backend"] + ["tools/photo_flow_probe.cpp"],
-                           ["-Isimulator", "-lws2_32" if sys.platform == "win32" else "-pthread"])
+    executable = run.build("photo_flow_probe_release", run.SOURCES["host_backend"] + ["tools/photo_flow_probe.cpp"],
+                           ["-O2", "-Isimulator", "-lws2_32" if sys.platform == "win32" else "-pthread"])
     command = [str(executable), str(root)]
     if args.source:
         command.append(str(args.source.resolve()))

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#fff8ed"><meta name="referrer" content="no-referrer">
+<title>US6:MYLO · Камера</title>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head><body>
+<header><div class="bar">
+<h1><svg width="35" height="30" viewBox="0 0 35 30" aria-hidden="true"><path d="M2 3H6V6H10V9H25V6H29V3H33V24H30V27H26V29H9V27H5V24H2Z" fill="currentColor"/><path stroke="#fff8ed" stroke-width="3" d="M10 13V19M25 13V19M16 22H19"/></svg>US6<span>:</span>MYLO</h1>
+<small id="connection" role="status">Подключение…</small>
+<button id="reload">Обновить</button><button hidden id="close">Выйти</button>
+</div><nav><button data-page="gallery">Фото</button><button data-page="library">Фильтры</button><button data-page="settings">Настройки</button></nav></header>
+<main>
+<p hidden id="notice" role="alert"></p>
+<section id="gallery">
+<div class="bar"><div><h2>Галерея</h2><small id="count"></small></div>
+<button id="all">Выбрать все</button><button class="hot" disabled id="batch">Скачать ZIP</button></div>
+<div id="photos"></div>
+<p id="empty">Читаем список фотографий…</p>
+</section>
+<section hidden id="editor">
+<div class="bar"><button data-page="gallery">← Фото</button><strong id="filename"></strong><a id="original" class="btn">Оригинал ↓</a></div>
+<div class="columns">
+<div><div class="viewer"><canvas id="preview"></canvas><span role="status" id="loading"></span></div>
+<div class="row"><button id="left" aria-label="Повернуть против часовой стрелки">↶ 90°</button>
+<button id="right" aria-label="Повернуть по часовой стрелке">↷ 90°</button>
+<button id="compare" aria-pressed="false">До</button><button id="reset">Сброс</button></div></div>
+<div class="panel">
+<label>Фильтр<select id="recipe"></select></label><div id="sliders"></div>
+<button id="store">Сохранить как фильтр</button>
+<hr>
+<label>Шакал<select id="resolution"></select></label>
+<label><span id="stampLabel">Дата съёмки</span><input type="checkbox" id="stamp"></label>
+<button class="hot wide" id="download">Скачать копию ↓</button>
+<small id="outputSize"></small></div>
+</div></section>
+<section hidden id="library"><div class="bar"><h2>Мои фильтры</h2>
+<button class="hot" id="create">+ Создать</button></div>
+<p>Набор для обработки в этом браузере. Перенесите его в другой браузер или сеанс через файл JSON.</p>
+<div class="row"><button id="export">Экспорт</button><button id="import">Импорт</button><input hidden type="file" id="load" accept=".json"><button id="restore">Восстановить заводские</button></div>
+<div id="list"></div></section>
+<section hidden id="settings"><h2>Настройки камеры</h2>
+<form id="config"><fieldset class="panel" disabled>
+<h3>Перед съёмкой</h3>
+<label>Фильтр<select name="filter"></select></label><label>Шакал<select name="shakal"></select></label>
+<label>Печатать дату<input type="checkbox" name="date_stamp"></label><small id="clock"></small>
+<hr><h3>Экран и звук</h3>
+<label>Яркость<output></output><input type="range" name="brightness" min="10" max="100"></label>
+<label>Громкость<output></output><input type="range" name="volume"></label>
+<label>Без звука<input type="checkbox" name="muted"></label>
+<p id="delta"></p><div class="row"><button type="button" id="cancel">Отменить</button><button id="apply" class="hot">Применить</button></div>
+</fieldset></form></section>
+</main></body></html>

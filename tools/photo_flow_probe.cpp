@@ -49,6 +49,7 @@ int main(int argc,char** argv) {
         require(std::max(decoded.image.width,decoded.image.height)>=640,"source edge must be at least640");
         fs::create_directories(root); write(root/"source.jpg",source);
         auto backend=create_backend(card.string(),(root/"source.jpg").string());
+        require(backend->set_datetime("2026-12-08 12:00"),"capture clock rejected");
         backend->capture(); require(backend->photos(1000000,3).size()==1,"clean capture failed");
         std::ofstream manifest(root/"files.tsv");
         manifest<<"variant\tfilename\twidth\theight\n";
@@ -61,6 +62,7 @@ int main(int argc,char** argv) {
         };
         record("original",photo_filename({1,0}),0,true);
         require(backend->set_datetime("2026-12-09 12:00"),"clock rejected");
+        require(backend->has_shoot_date(1),"missing date on clean shot");
         // All combinations test automatic original+copy creation; manual copies
         // exercise the gallery editor independently of capture preferences.
         unsigned id=1;
@@ -71,10 +73,18 @@ int main(int argc,char** argv) {
             const int edge=shakal==1?480:shakal==2?240:shakal==3?120:640;
             const auto previous=names(directory);
             require(backend->save_copy(1,settings),"manual gallery copy failed");
+            if(!filter&&!shakal&&date){
+                Effects expected;expected.date_stamp=true;expected.date=CivilDate{2026,12,8};
+                const auto yesterday=process_jpeg(source,expected);
+                require(yesterday&&read(directory/photo_filename({1,2}))==yesterday.bytes,"copy must use yesterday's shoot date");
+            }
             const auto edited=names(directory);
             require(edited.size()==previous.size()+1,"copy count incorrect");
             for(const auto& filename:edited) if(!previous.count(filename)) record("manual_"+label,filename,edge,false);
+            // Compare manual and automatic copies from the same shooting day.
+            require(backend->set_datetime("2026-12-08 12:00"),"reset capture date");
             require(backend->save_settings(settings),"settings save failed");backend->capture();++id;
+            require(backend->set_datetime("2026-12-09 12:00"),"advance editing date");
             record("auto_original_"+label,photo_filename({id,0}),0,true);
             const auto after=names(directory);
             const bool has_effect=filter||shakal||date;
@@ -87,6 +97,7 @@ int main(int argc,char** argv) {
         // Reopen storage, reset an unset clock, and visit every original exactly once.
         backend.reset();backend=create_backend(card.string(),(root/"source.jpg").string());
         require(!backend->date_time_valid()&&!backend->settings().date_stamp,"restart invented clock");
+        require(backend->has_shoot_date(1),"restart lost shooting date");
         std::set<unsigned> visited;unsigned before=1000000;
         for(;;) {
             const auto page=backend->photos(before,3);if(page.empty()) break;

@@ -6,6 +6,11 @@
 #include <vector>
 namespace mylo {
 struct UiPhoto { std::uint32_t id; std::string title; };
+enum class StorageState { Unknown, Ready, Missing, Busy };
+struct StorageInfo {
+    StorageState state=StorageState::Unknown;
+    std::uint64_t free_bytes=0,total_bytes=0;
+};
 struct UiFrame { std::vector<std::uint16_t> pixels; int width = 0; int height = 0; };
 class UiBackend {
 public:
@@ -17,6 +22,8 @@ public:
     // Explicit capture state; UI never infers work from translated status text.
     virtual bool capture_busy() const { return false; }
     virtual void capture_unfocused() {}
+    virtual StorageInfo storage_info() { return {}; }
+    virtual bool has_shoot_date(std::uint32_t) { return false; }
     // Bounded page only. before=1000000 means newest; return IDs descending.
     virtual std::vector<UiPhoto> photos(std::uint32_t before = 1000000, std::size_t limit = 3) = 0;
     virtual UiFrame preview(std::uint32_t id, const Settings&) = 0;

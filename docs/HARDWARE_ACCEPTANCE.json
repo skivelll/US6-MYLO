@@ -3,8 +3,8 @@
   "stage": "working hardware prototype; partial acceptance",
   "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
   "installed_main": {
-    "sha256": "44bf3971a5a0a54b70c9883fce5237a181177e12fd097b945462cb6d6ac154b9",
-    "bytes": 1457344,
+    "sha256": "06ad8999bb576cd638841ce01407db83da3e20824a610459f0fc05b908756329",
+    "bytes": 1458496,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -13,20 +13,29 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "Lower viewfinder controls, sound state toggle, pressed feedback and operation overlays; gallery upright and USB badge retained",
+    "latest_change": "Read-only USB export via SD worker. Paint transfer screen before publishing media, refresh counters after reads settle.",
     "latest_validation": "Flash verified, COM5 SD=1 camera=1 AF=1. Charge hold verified.",
-    "boot_id": "46b82e2b"
+    "boot_id": "f3e9febb"
   },
   "prepared_main": {
     "date": "2026-12-14",
-    "bytes": 1457344,
-    "sha256": "44bf3971a5a0a54b70c9883fce5237a181177e12fd097b945462cb6d6ac154b9",
-    "installed": true,
-    "changes_after_installed_image": "none; firmware source matches",
-    "validation": "152 host tests, UI self-test and snapshots; mylo + diagnostics built"
+    "bytes": 1497264,
+    "sha256": "3987e78c92b02edb1e10c31f9656dd8c6dc620497642a2d49a688e5aca50142a",
+    "installed": false,
+    "changes_after_installed_image": "Plan A shutter, SD bar, capture date records, shared Wi-Fi client",
+    "validation": "155 host tests, UI self-test, mylo + diagnostics built, boot layout matched. Hardware pending."
   },
   "validation": {
-    "host_tests_passed": 150,
+    "host_tests_passed": 155,
+    "plan_a_20261214": {
+      "hardware_access": false,
+      "desktop_tests": 7,
+      "desktop_exe_sha256": "6dee1e7856d30ecefed583dcdfa7d228efa3766cede79310670910b3e0c04d12",
+      "real_input_jpegs": 2,
+      "simulator_downloads_verified": 288,
+      "diagnostics_sha256": "444c7a763ab17cfe0ea5738961e0362277c0cce7ae8a7d0dc4e556848c5f3aa8",
+      "simulator_sha256": "43811e500bc7b8327fd70c45f9d16f4c52f06b82a568de53db3ac120b99e235e"
+    },
     "usb_reconnect_experiment": {
       "previous_trial": "USB power/UI returned, CDC failed; Windows descriptor failure code43; old boot marker unavailable, no-reset continuity inconclusive",
       "user_report": "same PC also needed RST after reconnecting another ESP; host-only cause not established",
@@ -591,7 +600,12 @@
       "reg07": "8d",
       "gallery_session": "E:\\US6CAM\\hardware\\power_20261209\\gallery_sd_20261214_1797238485616",
       "photo_id": 1,
-      "original_export_checked": false,
+      "original_export_checked": true,
+      "usb_export": {
+        "evidence": "E:/US6CAM/hardware/usb_photos_20261214_1797239499039",
+        "2db629fe": "Both originals decoded at 2560x1920, no EXIF orientation. SHA-256 matched PC copies. 91875 sectors read, zero errors, eject acknowledged. Display partially stale.",
+        "06ad8999": "Both hashes matched on repeat. 91584 sectors, zero errors, ejected=1. Owner confirmed clean entry and successful Finish. New capture after exit pending."
+      },
       "preview_decoded": "480x640",
       "gallery_upright_confirmed": true,
       "feedback_session": "E:\\US6CAM\\hardware\\power_20261209\\gallery_sd_20261214_1797238485616_feedback",
@@ -607,7 +621,7 @@
   },
   "limitations": {
     "focus": "optical assessment deferred by user until assembly; loose lens suspected by user, not verified",
-    "microSD_and_USB_MSC": "card absent; excluded from physical tests",
+    "microSD_and_USB_MSC": "SD capture and export verified. Windows enumeration intermittently failed on earlier firmware. Long first read observed.",
     "battery": "Normal128mA/4096mV automatic USB mode and supervised screenoff/wake physically verified; PMU completion to target, exact pack profile, numeric celltemperature, standby current/autonomy/SOC not validated.10s USB probes add unmeasured standbycost; hold volatile afterPMUPOR.",
     "antenna_range_gain": "not measured"
   },

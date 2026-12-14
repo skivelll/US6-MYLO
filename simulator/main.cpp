@@ -34,6 +34,9 @@ class TestBackend:public UiBackend {
 public: Settings s{}; int captures=0,copies=0,deletes=0; bool transfer=false,usb_mode=false,clock=false,focus=false,fail_save=false,refuse_stop=false,busy=false; FilterId last_filter=FilterId::Clean; std::string extra_status; PowerStatus power{};
 Settings settings() override{return s;} bool save_settings(const Settings& value) override{if(fail_save)return false;s=value;return true;}
 bool capture_busy() const override{return busy;}
+StorageInfo space{StorageState::Ready,12400000000ULL,32000000000ULL};
+unsigned storage_queries=0;
+StorageInfo storage_info() override { ++storage_queries;return space; }
 PowerStatus power_status() override{return power;}
 int charge_starts=0,charge_stops=0;bool refuse_charge=false;
 int usb_charge_pauses=0,usb_charge_resumes=0;
@@ -53,7 +56,8 @@ UiFrame preview(uint32_t id,const Settings& value) override{
         screenshot("build/ui_photo_loading.bmp");
     }
     last_filter=value.filter;UiFrame f;f.width=180;f.height=240; f.pixels.assign(180*240,0x9cf3); return f;}
-bool save_copy(uint32_t,const Settings&) override{++copies;return true;} bool remove_photo(uint32_t) override{++deletes;return true;}
+bool copy_stamped=false;
+bool save_copy(uint32_t,const Settings& settings) override{copy_stamped=settings.date_stamp;++copies;return true;} bool remove_photo(uint32_t) override{++deletes;return true;}
 bool start_transfer(bool use_usb) override{if(transfer)return false;usb_mode=use_usb;transfer=true;return true;} void stop_transfer() override{if(!refuse_stop)transfer=false;} bool transfer_active() const override{return transfer;}
 std::string qr_url="http://192.168.4.1/";
 std::string transfer_url() const override{return transfer&&!usb_mode?qr_url:"";}
@@ -91,7 +95,45 @@ static PowerStatus power_demo_status(unsigned scenario) {
     return status;
 }
 
+static void storage_ui_test(DeviceUi& ui,TestBackend& backend) {
+    const auto initial=backend.space;
+    auto label=[&](){return std::string(lv_label_get_text(ui.control("sd_label")));};
+    ui.show(UiScreen::Gallery);pump(40);
+    require(label()=="Свободно 12,4 ГБ","SD label");
+    require(lv_bar_get_value(ui.control("sd_free"))==387,"SD free fraction");
+    auto calls=backend.storage_queries;
+    ui.refresh();ui.refresh();pump(40);
+    require(calls==backend.storage_queries,"storage not polled by display refresh");
+    click(ui,"photo:1");
+    require(label()=="Свободно 12,4 ГБ","SD on open photo");
+    screenshot("build/ui_sd_photo.bmp");
+    backend.space.free_bytes=0;
+    click(ui,"copy");
+    require(label()=="Карта SD заполнена"&&lv_bar_get_value(ui.control("sd_free"))==0,"SD full after copy");
+    backend.copies=0;
+    for(auto state:{StorageState::Busy,StorageState::Missing,StorageState::Unknown}){
+        backend.space.state=state;
+        ui.show(UiScreen::Gallery);
+        require(lv_obj_has_flag(ui.control("sd_free"),LV_OBJ_FLAG_HIDDEN),"hide invalid capacity");
+        require(label()==(state==StorageState::Busy?"Карта SD занята":state==StorageState::Missing?"Нет карты SD":"SD: нет данных"),"SD unavailable reason");
+    }
+    backend.space=initial;
+    ui.shutter();
+    backend.s.date_stamp=true;
+    backend.clock=true;
+    ui.show(UiScreen::Transfer);click(ui,"stop_transfer"); // reload persisted settings
+    ui.show(UiScreen::Gallery);click(ui,"photo:1");click(ui,"copy");
+    require(ui.screen()==UiScreen::UndatedCopy&&backend.copies==0,"no silent fallback for undated photo");
+    screenshot("build/ui_missing_date.bmp");
+    click(ui,"keep");require(backend.copies==0,"undated copy canceled");
+    click(ui,"copy");click(ui,"copy_undated");
+    require(backend.copies==1&&!backend.copy_stamped&&backend.s.date_stamp,"one unstamped copy preserves preference");
+    backend.s.date_stamp=false;backend.clock=false;backend.copies=0;
+    ui.show(UiScreen::Transfer);click(ui,"stop_transfer");ui.shutter();
+    std::cout<<"PASS SD free space on gallery and photo, save, unavailable states\n";
+}
 static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
+    storage_ui_test(ui,backend);
     auto hidden=[&](){return lv_obj_has_flag(ui.control("settings"),LV_OBJ_FLAG_HIDDEN);};
     require(hidden(),"finder starts clean");
     pump(60);

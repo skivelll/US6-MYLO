@@ -1,6 +1,13 @@
 #include "host_backend.hpp"
 #include "http_server.hpp"
 #include "mylo/capture.hpp"
+#include "mylo/shutter.hpp"
+#include "mylo/shoot_date.hpp"
+#ifdef MYLO_SDL_AUDIO
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+#include <array>
+#endif
 #include "mylo/gallery.hpp"
 #include "mylo/photo_store.hpp"
 #include "mylo/transfer.hpp"
@@ -51,10 +58,32 @@ std::vector<std::uint8_t> source_bytes(const std::string& path) {
     return std::move(jpeg.bytes);
 }
 class HostBackend final:public UiBackend {
+#ifdef MYLO_SDL_AUDIO
+    SDL_AudioDeviceID speaker_=0;
+#endif
 public:
+#ifdef MYLO_SDL_AUDIO
+    ~HostBackend() override { if(speaker_)SDL_CloseAudioDevice(speaker_); }
+#endif
+    StorageInfo storage_info() override {
+        if(!transfer_.camera_access())return {StorageState::Busy};
+        std::error_code error;
+        const auto space=fs::space(root_,error);
+        if(error)return {};
+        return {StorageState::Ready,space.available,space.capacity};
+    }
     HostBackend(const std::string& root,const std::string& source):root_(root),store_(root_),gallery_(root_),source_(source_bytes(source)) {
         if(root.empty()) throw std::runtime_error("Choose a private simulator card directory");
         fs::create_directories(root_);
+#ifdef MYLO_SDL_AUDIO
+        // Interactive simulator only. Headless snapshots never touch host audio.
+        if(SDL_WasInit(SDL_INIT_VIDEO)&&SDL_InitSubSystem(SDL_INIT_AUDIO)==0){
+            SDL_AudioSpec spec{};
+            spec.freq=16000;spec.format=AUDIO_S16SYS;spec.channels=1;spec.samples=256;
+            speaker_=SDL_OpenAudioDevice(nullptr,0,&spec,nullptr,0);
+            if(speaker_)SDL_PauseAudioDevice(speaker_,0);
+        }
+#endif
         auto encoded=read_text(root_/"mylo-settings.txt");
         if(encoded.empty()) encoded=read_text(root_/"mylo-settings.bak");
         settings_=decode_settings(encoded);
@@ -92,6 +121,7 @@ public:
     void capture() override {
         if(!transfer_.camera_access()) {status_="Сначала завершите передачу";return;}
         controller_.press(); controller_.release();
+        const auto exposure_date=effects(settings_).date;
         std::uint32_t captured=0;
         for(;;) {
             const auto commands=controller_.commands(); if(commands.empty()) break;
@@ -100,18 +130,31 @@ public:
             case CommandKind::Capture: controller_.capture_result(command.operation,true);break;
             case CommandKind::Save: {
                 const auto result=store_.save_original(source_);
-                if(result) { const auto reference=parse_photo_filename(result.path.filename().string()); if(reference) captured=reference->number; }
+                if(result) { const auto reference=parse_photo_filename(result.path.filename().string()); if(reference) captured=reference->number; status_="Снимок сохранён (симулятор)"; }
                 controller_.save_result(command.operation,static_cast<bool>(result)); break;
             }
-            case CommandKind::SuccessSound: status_="Снимок сохранён (симулятор)";break;
+            case CommandKind::ShutterSound: {
+#ifdef MYLO_SDL_AUDIO
+                const int peak=shutter_peak(settings_.volume,settings_.muted);
+                if(speaker_&&peak){
+                    std::array<std::int16_t,shutter_frames> samples;
+                    for(unsigned n=0;n<samples.size();++n)samples[n]=shutter_sample(n,peak);
+                    SDL_QueueAudio(speaker_,samples.data(),sizeof samples);
+                }
+#endif
+                break;
+            }
             case CommandKind::Cancel: break;
             }
         }
         if(controller_.state()==CaptureState::Error) {
             status_="Ошибка записи, проверьте каталог";controller_.cancel();controller_.commands();return;
         }
+        if(captured&&!persist_date(captured,exposure_date)){
+            status_="Снимок сохранён. Ошибка записи даты";return;
+        }
         if(captured&&(settings_.filter!=FilterId::Clean||settings_.date_stamp||settings_.shakal)) {
-            const auto copy=gallery_.save_derivative(captured,effects(settings_));
+            const auto copy=gallery_.save_derivative(captured,effects(settings_,captured));
             status_=copy?"Оригинал и копия сохранены":"Оригинал сохранён; копия не создана";
         }
     }
@@ -126,7 +169,11 @@ public:
     UiFrame preview(std::uint32_t id,const Settings& settings) override {
         if(!transfer_.camera_access()) return {};
         ImageResult result;
-        if(id) result=gallery_.preview(id,effects(settings),190);
+        if(id) {
+            auto edit=effects(settings,id);
+            if(!edit.date)edit.date_stamp=false;
+            result=gallery_.preview(id,edit,190);
+        }
         else {
             const auto source=decode_jpeg(source_);
             if(!source) return {};
@@ -137,12 +184,16 @@ public:
     }
     bool save_copy(std::uint32_t id,const Settings& settings) override {
         if(!transfer_.camera_access()) {status_="Передача активна";return false;}
-        const auto result=gallery_.save_derivative(id,effects(settings));
+        if(!id)return false;
+        auto edit=effects(settings,id);
+        if(edit.date_stamp&&!edit.date){status_="Дата съёмки неизвестна";return false;}
+        const auto result=gallery_.save_derivative(id,edit);
         status_=result?"Копия сохранена":"Не удалось сохранить копию";return static_cast<bool>(result);
     }
     bool remove_photo(std::uint32_t id) override {
         if(!transfer_.camera_access()) {status_="Передача активна";return false;}
         const bool result=gallery_.erase(id,true)==GalleryError::None;
+        if(result&&!persist_date(id,{})){status_="Снимок удалён. Ошибка удаления даты";return false;}
         status_=result?"Снимок удалён":"Не удалось удалить снимок";return result;
     }
     bool start_transfer(bool usb) override {
@@ -167,6 +218,9 @@ public:
         clock_=value;clock_start_=std::chrono::steady_clock::now();status_="Дата установлена";return true;
     }
     bool date_time_valid() override {return clock_.has_value();}
+    bool has_shoot_date(std::uint32_t id) override {
+        return transfer_.camera_access()&&id&&id<=999999&&read_date(id).has_value();
+    }
 private:
     fs::path root_;
     PhotoStore store_; Gallery gallery_; Settings settings_{};
@@ -176,8 +230,33 @@ private:
     std::optional<std::time_t> clock_;
     std::chrono::steady_clock::time_point clock_start_{};
     bool bad_date() {status_="Проверьте дату и время";return false;}
-    Effects effects(const Settings& settings) const {
+    fs::path date_path(std::uint32_t id) const {
+        return root_/"DCIM/100MYLO"/(photo_filename({id,0})+".date");
+    }
+    std::optional<CivilDate> read_date(std::uint32_t id) const {
+        if(!id||id>999999)return {};
+        const auto path=date_path(id);
+        std::error_code ec;
+        if(!fs::is_regular_file(fs::symlink_status(path,ec)))return {};
+        return parse_shoot_date(read_text(path));
+    }
+    bool persist_date(std::uint32_t id,std::optional<CivilDate> date) {
+        const auto path=date_path(id);
+        std::error_code ec;
+        const auto kind=fs::symlink_status(path,ec);
+        if(kind.type()!=fs::file_type::not_found){
+            if(!fs::is_regular_file(kind)||!fs::remove(path,ec))return false;
+        }
+        if(!date)return true;
+        const auto text=shoot_date_text(date);
+        if(text.empty())return false;
+        std::ofstream file(path,std::ios::binary);
+        file<<text;file.close();
+        return bool(file);
+    }
+    Effects effects(const Settings& settings,std::uint32_t id=0) const {
         Effects result;result.filter=settings.filter;result.shakal=static_cast<Shakal>(settings.shakal);result.date_stamp=settings.date_stamp;
+        if(id){result.date=read_date(id);return result;}
         if(clock_) {
             const auto elapsed=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now()-clock_start_).count();
             const std::time_t value=*clock_+elapsed; std::tm tm{};

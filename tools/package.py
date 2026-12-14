@@ -11,7 +11,7 @@ def hardware_validation():
     """Historical observations; packaging cannot certify a new firmware image."""
     return {
         'status': 'partial',
-        'observed_on': 'Development builds during board bring-up on 2026-12-09 and power work on 2026-12-10; not automatic acceptance of packaged images.',
+        'observed_on': 'Historical development builds through 2026-12-14. See HARDWARE_ACCEPTANCE.json for latest status. Plan A images not flashed.',
         'packaged_images_acceptance': 'Must be recorded separately after testing those images.',
         'board': {'status': 'identified', 'model': 'LILYGO T-Camera Plus S3 V1.2',
                   'sensor': 'OV5640', 'flash_bytes': 16777216, 'psram': 'approximately 8 MiB reported'},
@@ -31,12 +31,12 @@ def hardware_validation():
                          'scan_rssi_dbm': [-69, -86, -90], 'phone_rssi_dbm': -31,
                          'http_page': 'user_confirmed_and_HTTP_GET_logged',
                          'both_QRs': 'physically_scanned', 'range_and_antenna_gain': 'not_measured'},
-        'microsd_and_usb_msc': {'status': 'excluded_by_user_card_absent'},
+        'microsd_and_usb_msc': {'status': 'two originals verified on 06ad8999 before plan A; retest pending'},
         'power': {'tested_source': 'USB and battery; user confirmed3.96V battery-only and return to USB',
                   'battery': 'user_confirmed_battery_only_UI; latest RAM sample3944mV',
-                  'charge_policy': 'software hold CHG0 WD0; not protection while MCU unpowered or after PMU POR',
-                  'percentage_and_cell_temperature': 'not measured; no invented percentage',
-                  'connector_polarity': 'not_measured', 'charging_current_and_charging': 'not_verified',
+                  'charge_policy': 'Auto charge configured, hold checked on previous build. Natural completion pending.',
+                  'percentage_and_cell_temperature': 'Estimated SOC, cell temperature not measured',
+                  'connector_polarity': 'not_measured', 'charging_current_and_charging': 'Previous prototype only; see hardware acceptance',
                   'multimeter_calibration_and_reset_continuity': 'pending'},
     }
 
@@ -98,8 +98,12 @@ def main():
                       '3270font-COPYRIGHT.txt':ROOT/'assets/fonts/COPYRIGHT.txt'}.items():
         firmware[name]=path
     package('MYLO_ESP32S3_PROTOTYPE',firmware,revision,
-            'Hardware prototype for LILYGO T-Camera Plus S3 V1.2 / OV5640. Partial development-build validation is recorded separately from acceptance of these images. See STATUS.md and HARDWARE_ACCEPTANCE.json; microSD absent, visual AF quality deferred, charging unverified.')
+            'LILYGO T-Camera Plus S3 V1.2 / OV5640. Plan A images built offline. See STATUS.md and HARDWARE_ACCEPTANCE.json for hardware tests still required.')
     combined=dict(simulator)
+    combined.update({'US6-MYLO.exe':ROOT/'build/desktop/US6-MYLO.exe',
+                     'GALLERY.md':ROOT/'desktop/README.md',
+                     'MASTER_PLAN.md':ROOT/'docs/MASTER_PLAN.md',
+                     'PLAN_A.md':ROOT/'docs/PLAN_A.md'})
     combined.update({'firmware/'+name:path for name,path in firmware.items()})
     package('US6_MYLO_PROTOTYPE_READY_KIT',combined,revision,
             'Pink-design simulator with real host backend, design preview, prototype firmware and first-boot instructions. Main launcher is START_MYLO.cmd. Hardware validation is partial; review hardware_validation and STATUS.md for exclusions and deferred work.')

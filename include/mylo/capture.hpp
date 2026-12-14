@@ -5,7 +5,7 @@
 namespace mylo {
 enum class CaptureState { Preview, Focusing, FocusFailed, Capturing, Saving, Error };
 enum class CaptureError { None, FocusFailed, FocusTimeout, CaptureFailed, SaveFailed };
-enum class CommandKind { Focus, Capture, Save, Cancel, SuccessSound };
+enum class CommandKind { Focus, Capture, ShutterSound, Save, Cancel };
 struct Command { CommandKind kind; std::uint64_t operation; };
 
 // Call on one application thread. Adapter callbacks must be posted to that thread.

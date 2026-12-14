@@ -1,5 +1,6 @@
 #include "board_diagnostics.h"
 #include "board_audio.h"
+#include "mylo/shutter.hpp"
 #include "board_pins.h"
 #include <Arduino.h>
 #include <driver/i2s.h>
@@ -15,7 +16,7 @@ constexpr i2s_port_t port=I2S_NUM_1;
 constexpr unsigned sample_rate=16000, block_frames=128, ramp_frames=160;
 constexpr std::int16_t sine[]{0,12539,23170,30273,32767,30273,23170,12539,
                              0,-12539,-23170,-30273,-32767,-30273,-23170,-12539};
-struct Request {unsigned milliseconds;int peak;bool diagnostic;};
+struct Request {unsigned milliseconds;int peak;bool diagnostic;bool shutter=false;};
 QueueHandle_t requests=nullptr;
 TaskHandle_t worker_task=nullptr;
 BaseType_t worker_core=0;
@@ -72,7 +73,8 @@ void worker(void*) {
             for(unsigned i=0;i<count;++i){
                 const unsigned n=position+i;
                 const unsigned ramp=std::min(ramp_frames,std::min(n,frames-1-n));
-                const auto value=static_cast<std::int16_t>(int(sine[n%16])*request.peak/32767*int(ramp)/int(ramp_frames));
+                const auto value=request.shutter?shutter_sample(n,request.peak):
+                    static_cast<std::int16_t>(int(sine[n%16])*request.peak/32767*int(ramp)/int(ramp_frames));
                 samples[i*2]=value;samples[i*2+1]=value;
             }
             ok=write_all(samples,count*4,started,pcm_bytes);position+=count;
@@ -152,6 +154,10 @@ bool audio_play_success(std::uint8_t volume,bool muted) {
     return enqueue({100,4096*int(std::min<unsigned>(volume,100))/100,false});
 }
 bool audio_play_diagnostic() {return enqueue({240,4096,true});}
+bool audio_play_shutter(std::uint8_t volume,bool muted) {
+    const int peak=shutter_peak(volume,muted);
+    return peak && enqueue({shutter_ms,peak,false,true});
+}
 bool audio_ready() {return ready.load();}
 bool audio_busy() {return outstanding.load()!=0;}
 int audio_last_error() {return last_error.load();}
