@@ -221,7 +221,7 @@ void DeviceUi::refresh_storage() {
     lv_bar_set_value(bar,int(1000.0*bytes/info.total_bytes),LV_ANIM_OFF);
 }
 void DeviceUi::show(UiScreen screen) {
-    if(!root_) return; screen_=screen; lv_obj_clean(root_); controls_.clear(); image_=nullptr; status_=nullptr; small_loader_=nullptr; lv_img_cache_invalidate_src(&image_descriptor_); frame_={};
+    if(!root_) return; screen_=screen; lv_obj_clean(root_); controls_.clear(); image_=nullptr; status_=nullptr; capture_visible_=false; lv_img_cache_invalidate_src(&image_descriptor_); frame_={};
     power_header_=nullptr; power_source_=nullptr; power_bat_=nullptr; power_usb_=nullptr; power_charge_=nullptr; power_note_=nullptr;
     charge_title_=charge_source_=charge_bat_=charge_current_=charge_phase_=charge_time_=charge_note_=nullptr;
     charge_press_valid_=false;
@@ -465,19 +465,29 @@ void DeviceUi::refresh() {
         else lv_obj_add_flag(control("no_sd"),LV_OBJ_FLAG_HIDDEN);
         const bool important=busy||failed||(missing_sd&&panel_open_)||notice.find("Ошибка")==0||
             notice.find("Отключите USB")==0||!image_;
-        const bool visible=important||(!notice.empty()&&notice!="Готово"&&notice.find("Симулятор")==std::string::npos&&lv_tick_elaps(notice_tick_)<2500);
+        const bool saved=notice=="Сохранено"||notice=="Копия сохранена";
+        const bool visible=important||(!notice.empty()&&notice!="Готово"&&notice.find("Симулятор")==std::string::npos&&
+            (saved?(!panel_open_&&lv_tick_elaps(notice_tick_)<900):lv_tick_elaps(notice_tick_)<2500));
+        if(visible){
+            const bool compact=busy||saved;
+            lv_obj_set_pos(status_,compact?30:5,compact?192:110);
+            lv_obj_set_size(status_,compact?180:230,32);
+            lv_obj_set_style_pad_top(status_,compact?7:0,0);
+        }
         if(visible)lv_obj_clear_flag(status_,LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(status_,LV_OBJ_FLAG_HIDDEN);
         if(panel_open_&&failed)lv_obj_add_flag(control("preset"),LV_OBJ_FLAG_HIDDEN);
         else if(panel_open_)lv_obj_clear_flag(control("preset"),LV_OBJ_FLAG_HIDDEN);
     }
-    if(busy && !small_loader_) {
-        small_loader_=create_loader(root_,false);
-        lv_obj_set_pos(small_loader_,190,2);
-        controls_.push_back({"capture_loader",small_loader_});
-    } else if(!busy && small_loader_) {
-        lv_obj_del(small_loader_); small_loader_=nullptr;
-        controls_.erase(std::remove_if(controls_.begin(),controls_.end(),[](const auto& item) { return item.first=="capture_loader"; }),controls_.end());
+    // SD writes block the render loop. Keep the last good image and one static
+    // caption. Repaint the margins too, even if no fresh camera frame is ready.
+    if(capture_visible_!=busy){
+        capture_visible_=busy;
+        lv_obj_invalidate(root_);
+        if(!busy){
+            last_live_tick_=lv_tick_get();
+            lv_refr_now(nullptr);
+        }
     }
     if(screen_==UiScreen::Viewfinder && !busy && lv_tick_elaps(last_live_tick_)>=150) {
         last_live_tick_=lv_tick_get(); auto live=backend_.live_frame();

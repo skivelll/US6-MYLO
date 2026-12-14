@@ -25,7 +25,7 @@ private:
     lv_obj_t* root_ = nullptr;
     lv_obj_t* status_ = nullptr;
     lv_obj_t* image_ = nullptr;
-    lv_obj_t* small_loader_ = nullptr;
+    bool capture_visible_ = false;
     lv_obj_t* power_header_ = nullptr;
     lv_obj_t* power_source_ = nullptr;
     lv_obj_t* power_bat_ = nullptr;

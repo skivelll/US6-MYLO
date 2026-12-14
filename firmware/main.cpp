@@ -361,8 +361,15 @@ public:
         PowerWorkGuard work(id!=0);if(!work.ok)return {};
         Image image;
         if(!id){
-            if(!camera_ok||transfer_mode!=Transfer::None||capture_controller.state()!=CaptureState::Preview)return {};
+            if(!camera_ok||transfer_mode!=Transfer::None||capture_busy())return {};
             auto* frame=esp_camera_fb_get();if(!frame)return {};
+            // A frame queued before the QSXGA -> QVGA switch can still arrive.
+            // Keep the previous preview until a complete QVGA JPEG is available.
+            if(frame->width!=320||frame->height!=240||frame->format!=PIXFORMAT_JPEG||
+               !frame->buf||frame->len<4||frame->buf[0]!=0xff||frame->buf[1]!=0xd8||
+               frame->buf[frame->len-2]!=0xff||frame->buf[frame->len-1]!=0xd9){
+                esp_camera_fb_return(frame);return {};
+            }
 #if MYLO_DIAGNOSTICS
             diagnostic_frame_width=frame->width;diagnostic_frame_height=frame->height;diagnostic_jpeg_bytes=frame->len;
 #endif
@@ -844,7 +851,7 @@ void loop() {
             const bool queued=board::audio_play_shutter(s.volume,s.muted);
             board::Diagnostics.printf("SHUTTER ms=%lu queued=%d muted=%d volume=%u\n",(unsigned long)millis(),queued,s.muted,unsigned(s.volume));
             break;}
-        case CommandKind::Save:{announce_capture("Кадр снят. Записываем");uint32_t highest=0;{BusLock lock;File dir=card.open("/DCIM/100MYLO");for(File f=dir.openNextFile();f;f=dir.openNextFile())highest=std::max(highest,parse_number(f.name()));}
+        case CommandKind::Save:{announce_capture("Запись на SD");uint32_t highest=0;{BusLock lock;File dir=card.open("/DCIM/100MYLO");for(File f=dir.openNextFile();f;f=dir.openNextFile())highest=std::max(highest,parse_number(f.name()));}
             // Do not associate a stale sidecar with a reused number.
             {BusLock lock;while(highest<999999&&card.exists(photo_path(highest+1)+".date"))++highest;}
             bool ok=held_frame&&highest<999999&&save_bytes(photo_path(highest+1),held_frame->buf,held_frame->len);release_frame();message=ok?"Сохранено":"Ошибка записи";
@@ -854,9 +861,12 @@ void loop() {
             board::Diagnostics.printf("ORIGINAL saved=%d ms=%lu\n",ok,(unsigned long)millis());
             const auto effects=backend.settings();if(ok&&(effects.filter!=FilterId::Clean||effects.shakal||effects.date_stamp)) {
                 announce_capture("Сохраняем копию");
-                if(!backend.save_copy(highest+1,effects))message="Оригинал сохранён; ошибка копии";
+                message=backend.save_copy(highest+1,effects)?"Сохранено":"Оригинал сохранён; ошибка копии";
             }
             capture_controller.save_result(command.operation,ok);
+            // Advance LVGL past the synchronous write before starting the notice timer.
+            now=millis();lv_tick_inc(now-last_tick);last_tick=now;
+            if(!display_dark)device_ui.refresh();
             break;}
         case CommandKind::Cancel:focus_gate.reset();release_frame();break;
     }
