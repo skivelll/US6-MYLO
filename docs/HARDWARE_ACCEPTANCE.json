@@ -19,8 +19,8 @@
   },
   "prepared_main": {
     "date": "2026-12-14",
-    "bytes": 1497264,
-    "sha256": "3987e78c92b02edb1e10c31f9656dd8c6dc620497642a2d49a688e5aca50142a",
+    "bytes": 1497312,
+    "sha256": "65b05b156ecb60221bd88bb7aaef980485a3dee350aded3e83fb41f99677576f",
     "installed": false,
     "changes_after_installed_image": "Plan A shutter, SD bar, capture date records, shared Wi-Fi client",
     "validation": "155 host tests, UI self-test, mylo + diagnostics built, boot layout matched. Hardware pending."
@@ -33,8 +33,8 @@
       "desktop_exe_sha256": "6dee1e7856d30ecefed583dcdfa7d228efa3766cede79310670910b3e0c04d12",
       "real_input_jpegs": 2,
       "simulator_downloads_verified": 288,
-      "diagnostics_sha256": "444c7a763ab17cfe0ea5738961e0362277c0cce7ae8a7d0dc4e556848c5f3aa8",
-      "simulator_sha256": "43811e500bc7b8327fd70c45f9d16f4c52f06b82a568de53db3ac120b99e235e"
+      "diagnostics_sha256": "13a34b76228520bed0e7fdc79e8f8660c24b986db5f37b8624c5d3941a6dc3b9",
+      "simulator_sha256": "dd2e47c715a8fde579fa5df36e6dd5e58ed20c2f157a960b8753898eca1cc1ca"
     },
     "usb_reconnect_experiment": {
       "previous_trial": "USB power/UI returned, CDC failed; Windows descriptor failure code43; old boot marker unavailable, no-reset continuity inconclusive",

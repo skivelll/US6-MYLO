@@ -134,6 +134,17 @@ static void storage_ui_test(DeviceUi& ui,TestBackend& backend) {
 }
 static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     storage_ui_test(ui,backend);
+    ui.show(UiScreen::Filters);pump(80);
+    screenshot("build/ui_filter_spacing.bmp");
+    const auto filter=backend.s.filter;
+    for(int x:{30,210}){
+        mouse_x=x;mouse_y=170;pressed=true;pump(60);pressed=false;pump(60);
+        require(ui.screen()==UiScreen::Filters,"gap must not exit filters");
+        mouse_y=120;pressed=true;pump(60);mouse_y=214;pump(60);pressed=false;pump(60);
+        require(ui.screen()==UiScreen::Filters,"sliding from arrow must not exit");
+    }
+    click(ui,"next_filter");click(ui,"back");
+    require(ui.screen()==UiScreen::Viewfinder&&backend.s.filter==filter,"back discards filter");
     auto hidden=[&](){return lv_obj_has_flag(ui.control("settings"),LV_OBJ_FLAG_HIDDEN);};
     require(hidden(),"finder starts clean");
     pump(60);
