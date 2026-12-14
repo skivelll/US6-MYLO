@@ -151,7 +151,11 @@ Image read_image(std::uint32_t id) {
     std::vector<std::uint8_t> bytes;
     {BusLock lock; File input=card.open(photo_path(id)); if(!input || input.size()>2*1024*1024) return {};
     bytes.resize(input.size()); if(input.read(bytes.data(),bytes.size())!=bytes.size()) return {};}
-    return decode_small(bytes.data(),bytes.size());
+    // Only camera originals are read here. Rotate once before effects and date.
+    auto upright=rotate_counterclockwise(decode_small(bytes.data(),bytes.size()));
+    if(!upright)return {};
+    board::Diagnostics.printf("GALLERY id=%lu upright=%dx%d rotation=270\n",(unsigned long)id,upright.image.width,upright.image.height);
+    return std::move(upright.image);
 }
 bool camera_begin() {
     camera_config_t cfg{};
@@ -238,7 +242,10 @@ public:
         auto encoded=encode_settings(candidate);bool ok=prefs.putString("settings",encoded.c_str())==encoded.size();prefs.end();
         if(ok){const bool sound_changed=value_.volume!=candidate.volume || value_.muted!=candidate.muted;
             value_=candidate;ledcWrite(2,value_.brightness*255/100);
-            if(sound_changed)success_tone(value_);}return ok;
+            if(sound_changed){
+                board::Diagnostics.printf("SOUND muted=%d volume=%u\n",value_.muted,unsigned(value_.volume));
+                success_tone(value_);
+            }}return ok;
     }
     void capture() override {
         if(display_dark){message="Сначала включите экран кнопкой BOOT";return;}
@@ -290,11 +297,9 @@ public:
             diagnostic_frame_width=frame->width;diagnostic_frame_height=frame->height;diagnostic_jpeg_bytes=frame->len;
 #endif
             image=decode_small(frame->buf,frame->len);esp_camera_fb_return(frame);
-            auto rotated=rotate_clockwise(image);
+            auto rotated=rotate_counterclockwise(image);
             if(!rotated){message="Не удалось повернуть кадр";return {};}
             image=std::move(rotated.image);
-            // The sensor turns with the case. Compensate before adding upright text.
-            std::reverse(image.pixels.begin(),image.pixels.end());
         }else image=read_image(id);
         Effects effects;effects.filter=s.filter;effects.shakal=static_cast<Shakal>(s.shakal);effects.date_stamp=s.date_stamp;
         time_t now=time(nullptr);if(clock_set){auto* t=localtime(&now);effects.date=CivilDate{1900+t->tm_year,1+t->tm_mon,t->tm_mday};}
@@ -704,17 +709,27 @@ void loop() {
     if(capture_controller.state()==CaptureState::Focusing && autofocus_ok){auto state=autofocus.getFWStatus();
         if(focus_gate.result(capture_controller.operation(),now,state==FW_STATUS_S_FOCUSING,state==FW_STATUS_S_FOCUSED))capture_controller.focus_result(capture_controller.operation(),true);
     }else focus_gate.reset();
+    auto announce_capture=[](const char* phase) {
+        message=phase;
+        if(!display_dark&&device_ui.screen()==UiScreen::Viewfinder&&backend.capture_busy()) {
+            device_ui.refresh();
+            lv_refr_now(nullptr);
+        }
+    };
     for(const auto command:capture_controller.commands())switch(command.kind){
-        case CommandKind::Focus:message="Фокусировка";if(!autofocus_ok||autofocus.Focus_Test()!=0)capture_controller.focus_result(command.operation,false);else focus_gate.start(command.operation,millis());break;
-        case CommandKind::Capture:{message="Съёмка";auto*s=esp_camera_sensor_get();bool configured=s->set_framesize(s,FRAMESIZE_QSXGA)==0;
+        case CommandKind::Focus:announce_capture("Фокусировка");if(!autofocus_ok||autofocus.Focus_Test()!=0)capture_controller.focus_result(command.operation,false);else focus_gate.start(command.operation,millis());break;
+        case CommandKind::Capture:{announce_capture("Съёмка");auto*s=esp_camera_sensor_get();bool configured=s->set_framesize(s,FRAMESIZE_QSXGA)==0;
             if(configured){for(int i=0;i<2;++i){auto*f=esp_camera_fb_get();if(f)esp_camera_fb_return(f);}held_frame=esp_camera_fb_get();}
             bool ok=configured&&held_frame&&held_frame->format==PIXFORMAT_JPEG&&held_frame->width==resolution[FRAMESIZE_QSXGA].width&&held_frame->height==resolution[FRAMESIZE_QSXGA].height;
             if(!ok){release_frame();message="Ошибка захвата";}capture_controller.capture_result(command.operation,ok);break;}
-        case CommandKind::Save:{uint32_t highest=0;{BusLock lock;File dir=card.open("/DCIM/100MYLO");for(File f=dir.openNextFile();f;f=dir.openNextFile())highest=std::max(highest,parse_number(f.name()));}
-            bool ok=held_frame&&highest<999999&&save_bytes(photo_path(highest+1),held_frame->buf,held_frame->len);release_frame();capture_controller.save_result(command.operation,ok);message=ok?"Сохранено":"Ошибка записи";
+        case CommandKind::Save:{announce_capture("Записываем на SD");uint32_t highest=0;{BusLock lock;File dir=card.open("/DCIM/100MYLO");for(File f=dir.openNextFile();f;f=dir.openNextFile())highest=std::max(highest,parse_number(f.name()));}
+            bool ok=held_frame&&highest<999999&&save_bytes(photo_path(highest+1),held_frame->buf,held_frame->len);release_frame();message=ok?"Сохранено":"Ошибка записи";
             const auto effects=backend.settings();if(ok&&(effects.filter!=FilterId::Clean||effects.shakal||effects.date_stamp)) {
+                announce_capture("Сохраняем копию");
                 if(!backend.save_copy(highest+1,effects))message="Оригинал сохранён; ошибка копии";
-            }break;}
+            }
+            capture_controller.save_result(command.operation,ok);
+            break;}
         case CommandKind::Cancel:focus_gate.reset();release_frame();break;
         case CommandKind::SuccessSound:success_tone(backend.settings());break;
     }

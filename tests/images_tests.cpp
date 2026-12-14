@@ -8,6 +8,14 @@ Image fixture(int width=800,int height=600) {
     return image;
 }
 int main() {
+    test("camera_gallery_same_counterclockwise_orientation_before_effects",[]{
+        const Image original{3,2,{1,2,3,4,5,6}};
+        auto r=rotate_counterclockwise(original);CHECK(r);
+        CHECK(r.image.width==2&&r.image.height==3);
+        CHECK(r.image.pixels==std::vector<std::uint16_t>({3,6,2,5,1,4}));
+        CHECK(rotate_clockwise(r.image).image.pixels==original.pixels);
+        CHECK(!rotate_counterclockwise(Image{2,2,{1}}));
+    });
     test("clockwise_rotation_swaps_dimensions_and_preserves_source",[]{
         const Image source{3,2,{1,2,3,4,5,6}};
         auto rotated=rotate_clockwise(source);CHECK(rotated);

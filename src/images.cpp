@@ -71,6 +71,14 @@ bool valid_date(CivilDate date) {
     const int maximum=days[date.month-1]+(date.month==2 && date.year%4==0 ? 1 : 0);
     return date.day<=maximum;
 }
+ImageResult rotate_counterclockwise(const Image& source) {
+    if(!valid_image(source)) return {{},ImageError::InvalidImage};
+    Image result{source.height,source.width,std::vector<std::uint16_t>(source.pixels.size())};
+    for(int y=0;y<source.height;++y) for(int x=0;x<source.width;++x)
+        result.pixels[static_cast<std::size_t>(source.width-1-x)*result.width+y] =
+            source.pixels[static_cast<std::size_t>(y)*source.width+x];
+    return {std::move(result),ImageError::None};
+}
 ImageResult rotate_clockwise(const Image& source) {
     if(!valid_image(source)) return {{},ImageError::InvalidImage};
     Image result{source.height,source.width,std::vector<std::uint16_t>(source.pixels.size())};

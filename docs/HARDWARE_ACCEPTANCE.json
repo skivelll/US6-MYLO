@@ -1,10 +1,10 @@
 {
-  "date": "2026-12-12",
+  "date": "2026-12-14",
   "stage": "working hardware prototype; partial acceptance",
   "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
   "installed_main": {
-    "sha256": "53866e53ebe7a0dc78d6a08de7ad8b6e9ad693fdc213d9c43cd375855577edb8",
-    "bytes": 1454336,
+    "sha256": "44bf3971a5a0a54b70c9883fce5237a181177e12fd097b945462cb6d6ac154b9",
+    "bytes": 1457344,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -13,17 +13,17 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "Unified Power UI; Back left, charge control right; source and screen logging",
-    "latest_validation": "Flash hash verified; automatic 100 mA, fault00. Power open and back active=1, fresh 100 mA after exit.",
-    "boot_id": "8752c7e5"
+    "latest_change": "Lower viewfinder controls, sound state toggle, pressed feedback and operation overlays; gallery upright and USB badge retained",
+    "latest_validation": "Flash verified, COM5 SD=1 camera=1 AF=1. Charge hold verified.",
+    "boot_id": "46b82e2b"
   },
   "prepared_main": {
-    "date": "2026-12-12",
-    "bytes": 1456384,
-    "sha256": "709a65ce935896ef963b79b5f3d318b398ed2f59adfcc7ff29c4f73cb8b21121",
-    "installed": false,
-    "changes_after_installed_image": "Full-height viewfinder, tap overlay, display and touch rotated 180 degrees; compensation for live sensor",
-    "validation": "151 host tests, LVGL self-test, portrait and landscape snapshots, mylo and diagnostics builds. Physical orientation unverified."
+    "date": "2026-12-14",
+    "bytes": 1457344,
+    "sha256": "44bf3971a5a0a54b70c9883fce5237a181177e12fd097b945462cb6d6ac154b9",
+    "installed": true,
+    "changes_after_installed_image": "none; firmware source matches",
+    "validation": "152 host tests, UI self-test and snapshots; mylo + diagnostics built"
   },
   "validation": {
     "host_tests_passed": 150,
@@ -580,6 +580,29 @@
         "0b": "a6",
         "verified_hold": true
       }
+    },
+    "stage5_sd_20261214": {
+      "serial": "E:\\US6CAM\\hardware\\stage5_sd_20261214_1797238485616",
+      "image": "E:\\US6CAM\\hardware\\power_20261209\\stage5_sd_20261214_1797238485616",
+      "sd_before": true,
+      "sd_after": true,
+      "usb_charge_paused": true,
+      "reg03": "0a",
+      "reg07": "8d",
+      "gallery_session": "E:\\US6CAM\\hardware\\power_20261209\\gallery_sd_20261214_1797238485616",
+      "photo_id": 1,
+      "original_export_checked": false,
+      "preview_decoded": "480x640",
+      "gallery_upright_confirmed": true,
+      "feedback_session": "E:\\US6CAM\\hardware\\power_20261209\\gallery_sd_20261214_1797238485616_feedback",
+      "usb_badge_confirmed": true,
+      "sound_toggle_confirmed": "muted=1 then muted=0, volume=100 on 04fa48a3",
+      "loading_feedback_confirmed": true,
+      "opened_photo_ids": [
+        1,
+        2
+      ],
+      "lower_sound_toggle": "muted=1 then muted=0, volume=100 on 44bf3971"
     }
   },
   "limitations": {
