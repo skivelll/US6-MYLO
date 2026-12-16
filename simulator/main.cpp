@@ -35,7 +35,7 @@ static void pointer(lv_indev_drv_t*,lv_indev_data_t* data) { data->state=pressed
 static void pump(unsigned ms) { for(unsigned elapsed=0;elapsed<ms;) { const unsigned step=std::min(5U,ms-elapsed); lv_tick_inc(step); lv_timer_handler(); elapsed+=step; } }
 static void screenshot(const char* filename) { lv_refr_now(nullptr); SDL_Surface* surface=SDL_CreateRGBSurfaceFrom(pixels.data(),240,240,16,480,0xf800,0x07e0,0x001f,0); if(!surface||SDL_SaveBMP(surface,filename)) throw std::runtime_error(SDL_GetError()); SDL_FreeSurface(surface); }
 class TestBackend:public UiBackend {
-public: Settings s{}; int captures=0,copies=0,deletes=0; bool transfer=false,usb_mode=false,clock=false,focus=false,fail_save=false,refuse_stop=false,busy=false; FilterId last_filter=FilterId::Clean; std::string extra_status; PowerStatus power{};
+ public: Settings s{}; int captures=0,copies=0,deletes=0,password_changes=0; bool transfer=false,usb_mode=false,clock=false,focus=false,fail_save=false,refuse_stop=false,busy=false; FilterId last_filter=FilterId::Clean; std::string extra_status; PowerStatus power{};
 Settings settings() override{return s;} bool save_settings(const Settings& value) override{if(fail_save)return false;s=value;return true;}
 bool capture_busy() const override{return busy;}
 StorageInfo space{StorageState::Ready,12400000000ULL,32000000000ULL};
@@ -49,7 +49,7 @@ bool resume_usb_charge() override {++usb_charge_resumes;if(refuse_charge)return 
 bool start_charge_test() override {++charge_starts;if(refuse_charge)return false;power.charge_test_active=true;power.charge_test_remaining_ms=1800000;power.charge_test_result=ChargeTestResult::Running;return true;}
 bool stop_charge_test() override {++charge_stops;if(refuse_charge)return false;power.charge_test_active=false;power.charge_test_remaining_ms=0;power.charge_test_result=ChargeTestResult::UserStopped;return true;}
 void capture() override{if(!transfer) ++captures;} bool focus_failed() override{return focus;} void capture_unfocused() override{focus=false;++captures;}
-unsigned photo_count=1,last_view=0,thumb_count=0,copy_turns=0;
+ unsigned photo_count=1,last_view=0,last_turns=0,thumb_count=0,copy_turns=0;
 std::vector<UiPhoto> photos(uint32_t before,std::size_t limit) override{
     std::vector<UiPhoto> page;
     for(unsigned i=std::min(photo_count,before-1);i>0 && page.size()<limit;--i)
@@ -69,7 +69,7 @@ UiFrame thumbnail(uint32_t id) override{
     return f;
 }
 UiFrame preview_rotated(uint32_t id,const Settings& settings,unsigned turns) override{
-    last_view=id;
+    last_view=id;last_turns=turns;
     auto f=preview(id,settings);
     if(photo_count>1)f=thumbnail(id);
     if(turns%2)std::swap(f.width,f.height);
@@ -92,11 +92,16 @@ UiFrame preview(uint32_t id,const Settings& value) override{
 bool copy_stamped=false;
 bool start_pc() override{return start_transfer(true);}
 bool save_copy(uint32_t,const Settings& settings) override{copy_stamped=settings.date_stamp;++copies;return true;} bool remove_photo(uint32_t) override{++deletes;return true;}
-bool start_transfer(bool use_usb) override{if(transfer)return false;usb_mode=use_usb;transfer=true;return true;} void stop_transfer() override{if(!refuse_stop)transfer=false;} bool transfer_active() const override{return transfer;}
+ bool start_transfer(bool use_usb) override{if(transfer)return false;usb_mode=use_usb;transfer=true;return true;} void stop_transfer() override{if(!refuse_stop)transfer=false;} bool transfer_active() const override{return transfer;}
+  bool wifi_join_qr_pending() override{return s.wifi_join_qr_pending;}
+  bool acknowledge_wifi_join_qr() override{if(fail_save)return false;s.wifi_join_qr_pending=false;return true;}
+  bool change_wifi_password() override{++password_changes;if(!transfer||usb_mode)return false;s.wifi_password="NEWPASS23456";s.wifi_join_qr_pending=true;return true;}
 std::string qr_url="http://192.168.4.1/";
 std::string transfer_url() const override{return transfer&&!usb_mode?qr_url:"";}
 std::string wifi_qr_payload() const override{return transfer&&!usb_mode?"WIFI:T:WPA;S:US6-MYLO;P:test1234;;":"";}
 std::string status() override{if(!extra_status.empty())return extra_status;return transfer?(usb_mode?"USB: подключите кабель":"Wi-Fi MYLO / test1234"):"Готово";} bool set_datetime(const std::string&) override{clock=true;return true;} bool date_time_valid() override{return clock;}
+ bool has_shoot_date(uint32_t) override{return date_known;}
+ bool date_known=false;
 };
 static void require(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
 static void click(DeviceUi& ui,const char* id){auto* object=ui.control(id);require(object,id); lv_obj_update_layout(object); lv_area_t area;lv_obj_get_coords(object,&area);mouse_x=(area.x1+area.x2)/2;mouse_y=(area.y1+area.y2)/2;pressed=true;pump(60);pressed=false;pump(60);}
@@ -161,7 +166,8 @@ static void storage_ui_test(DeviceUi& ui,TestBackend& backend) {
     ui.shutter();
     backend.s.date_stamp=true;
     backend.clock=true;
-    ui.show(UiScreen::Transfer);click(ui,"stop_transfer"); // reload persisted settings
+    backend.date_known=false;
+    ui.show(UiScreen::Transfer);backend.settings();click(ui,"stop_transfer"); // reload persisted settings
     ui.show(UiScreen::Gallery);click(ui,"photo:1");click(ui,"copy");
     require(ui.screen()==UiScreen::UndatedCopy&&backend.copies==0,"no silent fallback for undated photo");
     screenshot("build/ui_missing_date.bmp");
@@ -169,7 +175,8 @@ static void storage_ui_test(DeviceUi& ui,TestBackend& backend) {
     click(ui,"copy");click(ui,"copy_undated");
     require(backend.copies==1&&!backend.copy_stamped&&backend.s.date_stamp,"one unstamped copy preserves preference");
     backend.s.date_stamp=false;backend.clock=false;backend.copies=0;
-    ui.show(UiScreen::Transfer);click(ui,"stop_transfer");ui.shutter();
+    backend.date_known=true;
+    ui.shutter();
     std::cout<<"PASS SD free space on gallery and photo, save, unavailable states\n";
 }
 static void gallery_ui_test(DeviceUi& ui,TestBackend& backend) {
@@ -200,7 +207,10 @@ static void gallery_ui_test(DeviceUi& ui,TestBackend& backend) {
     require(backend.last_filter==FilterId::WarmMemory&&backend.s.filter==original_filter,"local filter only");
     click(ui,"edit");click(ui,"next_filter");click(ui,"back");
     require(backend.last_filter==FilterId::WarmMemory,"cancel restores local filter");
-    click(ui,"rotate");click(ui,"copy");require(backend.copy_turns==1,"rotate saved copy");
+    click(ui,"rotate");require(ui.screen()==UiScreen::Photo&&ui.control("rotate"),"rotate control remains available");
+    require(backend.last_turns==1,"rotation advances preview orientation");
+    require(ui.control("copy"),"copy visible after rotate");
+    click(ui,"copy");require(backend.copy_turns==1,"rotate saved copy");
     click(ui,"delete");screenshot("build/ui_camera_confirm.bmp");
     pressed=true;pump(60);pressed=false;pump(60);
     require(backend.deletes==0&&ui.screen()==UiScreen::Photo,"double tap cannot delete");
@@ -210,8 +220,13 @@ static void gallery_ui_test(DeviceUi& ui,TestBackend& backend) {
 }
 static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     ui.show(UiScreen::Transfer);
+    require(ui.control("pc")&&ui.control("wifi")&&!ui.control("direct_card"),"primary transfer offers only PC and Wi-Fi");
+    click(ui,"more_transfer");
+    require(ui.control("direct_card")&&!backend.transfer_active(),"secondary menu waits for explicit card access");
+    click(ui,"back");
+    require(ui.screen()==UiScreen::Transfer,"back returns from secondary menu");
     click(ui,"pc");
-    require(backend.transfer_active()&&!ui.control("transfer_qr")&&!ui.control("usb"),"direct transfer must be exclusive");
+    require(backend.transfer_active()&&!ui.control("transfer_qr")&&!ui.control("more_transfer"),"direct transfer must be exclusive");
     click(ui,"stop_transfer");
     require(!backend.transfer_active(),"direct transfer did not stop");
     ui.show(UiScreen::Viewfinder);
@@ -671,7 +686,45 @@ lv_init(); static std::array<lv_color_t,240*20> buffer;static lv_disp_draw_buf_t
 if(identity||identity_snapshots) return identity_preview(identity_snapshots);
 if(power_demo_live||power_demo_snapshots) return power_demo(power_demo_snapshots);
 if(tests) { presentation_test(); loader_tests(); }
-if(tests){TestBackend backend;DeviceUi ui(backend);ui.create();power_ui_test(ui,backend);pump(100);const auto before_busy=lv_anim_count_running();backend.busy=true;ui.refresh();pump(50);require(!ui.control("capture_loader")&&!lv_obj_has_flag(ui.control("status"),LV_OBJ_FLAG_HIDDEN),"capture has static feedback");ui.shutter();require(backend.captures==0,"busy capture blocks second shutter");backend.busy=false;ui.refresh();pump(50);require(!ui.control("capture_loader"),"completed capture removes small loader");backend.busy=true;ui.refresh();ui.show(UiScreen::Settings);pump(50);require(!ui.control("capture_loader")&&lv_anim_count_running()==before_busy,"screen switch destroys capture loader");backend.busy=false;ui.show(UiScreen::Viewfinder);pump(100);backend.extra_status="Готово / батарея: нет данных. Очень длинное сообщение об ошибке карты памяти и дополнительных подробностях.";ui.refresh();pump(30);require(ui.control("status"),"status semantic control");lv_area_t status_area;lv_obj_get_coords(ui.control("status"),&status_area);require(status_area.y1>=108&&status_area.y2<146,"long status stays above navigation");screenshot("build/ui_long_status.bmp");backend.focus=true;ui.refresh();pump(30);lv_obj_get_coords(ui.control("status"),&status_area);lv_area_t unfocused_area;lv_obj_get_coords(ui.control("unfocused"),&unfocused_area);require(status_area.y1>=108&&status_area.y2<unfocused_area.y1,"focus error status stays above unfocused button");screenshot("build/ui_focus_failed.bmp");backend.focus=false;backend.extra_status.clear();ui.refresh();pump(30);screenshot("build/ui_viewfinder.bmp");click(ui,"finder");click(ui,"filters");require(ui.screen()==UiScreen::Filters,"filter navigation");click(ui,"next_filter");screenshot("build/ui_filter.bmp");click(ui,"filter_done");require(backend.s.filter==FilterId::WarmMemory,"filter persistence");click(ui,"finder");click(ui,"filters");click(ui,"next_filter");click(ui,"back");require(backend.last_filter==backend.s.filter,"cancel filter rolls back preview");click(ui,"finder");click(ui,"filters");click(ui,"next_filter");backend.fail_save=true;click(ui,"filter_done");require(backend.last_filter==backend.s.filter,"failed filter commit rolls back");backend.fail_save=false;click(ui,"back");click(ui,"finder");click(ui,"settings");click(ui,"mute");require(backend.s.muted,"mute persistence");backend.fail_save=true;click(ui,"mute");require(backend.s.muted,"failed mute stays persisted value");require(std::string(lv_label_get_text(lv_obj_get_child(ui.control("mute"),0)))=="Звук: выкл","failed mute label rolls back");backend.fail_save=false;click(ui,"mute");screenshot("build/ui_settings.bmp");click(ui,"back");ui.shutter();require(backend.captures==1,"shutter");click(ui,"finder");click(ui,"gallery");click(ui,"photo:1");click(ui,"copy");require(backend.copies==1,"save copy");click(ui,"delete");click(ui,"keep");require(backend.deletes==0,"cancel delete");click(ui,"delete");click(ui,"confirm_delete");require(backend.deletes==1,"confirm delete");ui.shutter();click(ui,"finder");click(ui,"settings");click(ui,"transfer");click(ui,"usb");require(backend.transfer_active(),"USB transfer active");require(!ui.control("transfer_qr"),"USB must never show a Wi-Fi QR");require(!ui.control("wifi")&&!ui.control("usb"),"active USB has no mode-switch buttons");screenshot("build/ui_usb_transfer.bmp");ui.shutter();require(backend.captures==1,"USB blocks shutter");click(ui,"stop_transfer");click(ui,"transfer");click(ui,"wifi");require(ui.control("transfer_qr"),"wifi join QR visible");screenshot("build/ui_qr_wifi.bmp");click(ui,"qr_toggle");require(ui.control("transfer_qr"),"gallery QR visible");screenshot("build/ui_qr_gallery.bmp");backend.qr_url="http://127.0.0.1:54321/?token=0123456789abcdef0123456789abcdef";ui.show(UiScreen::Transfer);require(ui.control("transfer_qr"),"authenticated gallery QR visible");screenshot("build/ui_qr_token.bmp");ui.shutter();require(backend.captures==1,"transfer blocks shutter");backend.refuse_stop=true;click(ui,"stop_transfer");require(ui.screen()==UiScreen::Transfer,"refused eject stays transfer screen");ui.shutter();require(backend.captures==1,"refused eject keeps shutter locked");backend.refuse_stop=false;click(ui,"stop_transfer");require(!backend.transfer,"stop transfer");require(ui.screen()==UiScreen::Settings,"successful eject exits transfer");click(ui,"clock");require(ui.screen()==UiScreen::Clock,"explicit clock screen");click(ui,"set_clock");require(backend.clock,"explicit clock set");require(!backend.s.date_stamp,"setting a clock does not change stamping");click(ui,"back");backend.focus=true;ui.refresh();click(ui,"unfocused");require(backend.captures==2&&!backend.focus,"explicit unfocused shot");std::cout<<"PASS LVGL pointer input: navigation, persistence, capture, preview, delete confirmation, transfer lock\n";return 0;}
+if(tests){TestBackend backend;DeviceUi ui(backend);ui.create();power_ui_test(ui,backend);pump(100);const auto before_busy=lv_anim_count_running();backend.busy=true;ui.refresh();pump(50);require(!ui.control("capture_loader")&&!lv_obj_has_flag(ui.control("status"),LV_OBJ_FLAG_HIDDEN),"capture has static feedback");ui.shutter();require(backend.captures==0,"busy capture blocks second shutter");backend.busy=false;ui.refresh();pump(50);require(!ui.control("capture_loader"),"completed capture removes small loader");backend.busy=true;ui.refresh();ui.show(UiScreen::Settings);pump(50);require(!ui.control("capture_loader")&&lv_anim_count_running()==before_busy,"screen switch destroys capture loader");backend.busy=false;ui.show(UiScreen::Viewfinder);pump(100);backend.extra_status="Готово / батарея: нет данных. Очень длинное сообщение об ошибке карты памяти и дополнительных подробностях.";ui.refresh();pump(30);require(ui.control("status"),"status semantic control");lv_area_t status_area;lv_obj_get_coords(ui.control("status"),&status_area);require(status_area.y1>=108&&status_area.y2<146,"long status stays above navigation");screenshot("build/ui_long_status.bmp");backend.focus=true;ui.refresh();pump(30);lv_obj_get_coords(ui.control("status"),&status_area);lv_area_t unfocused_area;lv_obj_get_coords(ui.control("unfocused"),&unfocused_area);require(status_area.y1>=108&&status_area.y2<unfocused_area.y1,"focus error status stays above unfocused button");screenshot("build/ui_focus_failed.bmp");backend.focus=false;backend.extra_status.clear();ui.refresh();pump(30);screenshot("build/ui_viewfinder.bmp");click(ui,"finder");click(ui,"filters");require(ui.screen()==UiScreen::Filters,"filter navigation");click(ui,"next_filter");screenshot("build/ui_filter.bmp");click(ui,"filter_done");require(backend.s.filter==FilterId::WarmMemory,"filter persistence");click(ui,"finder");click(ui,"filters");click(ui,"next_filter");click(ui,"back");require(backend.last_filter==backend.s.filter,"cancel filter rolls back preview");click(ui,"finder");click(ui,"filters");click(ui,"next_filter");backend.fail_save=true;click(ui,"filter_done");require(backend.last_filter==backend.s.filter,"failed filter commit rolls back");backend.fail_save=false;click(ui,"back");click(ui,"finder");click(ui,"settings");click(ui,"mute");require(backend.s.muted,"mute persistence");backend.fail_save=true;click(ui,"mute");require(backend.s.muted,"failed mute stays persisted value");require(std::string(lv_label_get_text(lv_obj_get_child(ui.control("mute"),0)))=="Звук: выкл","failed mute label rolls back");backend.fail_save=false;click(ui,"mute");screenshot("build/ui_settings.bmp");click(ui,"back");ui.shutter();require(backend.captures==1,"shutter");click(ui,"finder");click(ui,"gallery");click(ui,"photo:1");click(ui,"copy");require(backend.copies==1,"save copy");click(ui,"delete");click(ui,"keep");require(backend.deletes==0,"cancel delete");click(ui,"delete");click(ui,"confirm_delete");require(backend.deletes==1,"confirm delete");ui.shutter();click(ui,"finder");click(ui,"settings");
+    click(ui,"transfer");click(ui,"more_transfer");click(ui,"direct_card");
+    require(backend.transfer_active()&&backend.usb_mode,"USB card transfer active");
+    require(!ui.control("transfer_qr"),"USB must never show a Wi-Fi QR");
+    require(!ui.control("wifi")&&!ui.control("pc")&&!ui.control("more_transfer"),"active USB has no mode-switch buttons");
+    screenshot("build/ui_usb_transfer.bmp");
+    ui.shutter();require(backend.captures==1,"USB blocks shutter");
+    backend.refuse_stop=true;click(ui,"stop_transfer");
+    require(backend.transfer_active()&&ui.screen()==UiScreen::Transfer,"refused eject stays transfer screen");
+    ui.shutter();require(backend.captures==1,"refused eject keeps shutter locked");
+    backend.refuse_stop=false;click(ui,"stop_transfer");
+    require(!backend.transfer&&ui.screen()==UiScreen::Settings,"successful eject exits transfer");
+    backend.s.wifi_join_qr_pending=true;
+    backend.fail_save=true;
+    click(ui,"transfer");click(ui,"wifi");
+    require(ui.control("transfer_qr")&&ui.control("stop_transfer")&&ui.control("wifi_qr_heading"),"new credential starts at Wi-Fi QR with heading and exit");
+    require(backend.s.wifi_join_qr_pending,"failed marker persistence keeps Wi-Fi QR pending");
+    backend.fail_save=false;
+    ui.show_transfer();
+    require(!backend.s.wifi_join_qr_pending,"presenting Wi-Fi QR acknowledges the pending marker");
+    click(ui,"qr_toggle");require(ui.control("transfer_qr")&&!ui.control("wifi_qr_heading"),"pending credential can switch to gallery QR");
+    click(ui,"qr_toggle");require(ui.control("wifi_qr_heading"),"Wi-Fi QR toggle returns to join QR");
+    click(ui,"stop_transfer");require(!backend.transfer&&ui.screen()==UiScreen::Settings,"stop initial Wi-Fi session");
+    click(ui,"transfer");click(ui,"wifi");
+    require(ui.control("transfer_qr")&&ui.control("qr_toggle")&&!ui.control("wifi_qr_heading"),"routine Wi-Fi session starts at gallery QR");
+    require(std::string(lv_label_get_text(lv_obj_get_child(ui.control("qr_toggle"),0)))=="Показать Wi-Fi","gallery QR offers explicit Wi-Fi toggle");
+    click(ui,"change_wifi_password");
+    require(backend.password_changes==1&&backend.s.wifi_password=="NEWPASS23456"&&ui.control("wifi_qr_heading"),"password rotation presents new Wi-Fi QR first");
+    require(!backend.s.wifi_join_qr_pending,"rotated Wi-Fi QR presentation clears pending marker");
+    click(ui,"qr_toggle");require(!ui.control("wifi_qr_heading"),"rotated password keeps gallery QR available");
+    screenshot("build/ui_qr_wifi.bmp");
+    click(ui,"qr_toggle");require(ui.control("transfer_qr")&&ui.control("wifi_qr_heading"),"network QR visible after explicit toggle");
+    screenshot("build/ui_qr_gallery.bmp");
+    backend.qr_url="http://127.0.0.1:54321/?token=0123456789abcdef0123456789abcdef";
+    ui.show(UiScreen::Transfer);require(ui.control("transfer_qr"),"authenticated gallery QR visible");
+    screenshot("build/ui_qr_token.bmp");
+    ui.shutter();require(backend.captures==1,"transfer blocks shutter");
+    click(ui,"stop_transfer");require(!backend.transfer&&ui.screen()==UiScreen::Settings,"stop Wi-Fi transfer");
+    click(ui,"clock");require(ui.screen()==UiScreen::Clock,"explicit clock screen");click(ui,"set_clock");require(backend.clock,"explicit clock set");require(!backend.s.date_stamp,"setting a clock does not change stamping");click(ui,"back");backend.focus=true;ui.refresh();click(ui,"unfocused");require(backend.captures==2&&!backend.focus,"explicit unfocused shot");std::cout<<"PASS LVGL pointer input: navigation, persistence, capture, preview, delete confirmation, transfer lock\n";return 0;}
 if(argc<3){std::cerr<<"Usage: mylo_simulator <card-directory> <source.jpg>\n       mylo_simulator --self-test\n";return 2;}
 #ifndef MYLO_UI_TEST_ONLY
 auto backend=create_backend(argv[snapshot?2:1],argv[snapshot?3:2]); DeviceUi ui(*backend);ui.create();

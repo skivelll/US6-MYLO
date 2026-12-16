@@ -80,11 +80,13 @@ async function run(){
    }
    return route.fulfill({status:404});
   });
-  await page.goto('http://mylo.invalid/index.html');await wait('#settings');await click('[data-page=gallery]');
+  await page.goto('http://mylo.invalid/index.html');await wait('#settings');
+  assert.equal(await page.locator('#sort').inputValue(),'new');
+  await click('[data-page=gallery]');
   assert.equal(await page.locator('article').count(),120);await click('#all');
   assert.match(await page.innerText('#batch'),/1024/);await click('#all');
   for(let i=1;i<=8;i++){
-   await page.locator('article button:first-child').nth(i-1).click();await wait('#download:enabled');
+   await page.locator('article button:first-child').nth(8-i).click();await wait('#download:enabled');
    for(let j=0;j<4;j++)await click('#right');
    await download('#download',dir+'/out'+i+'.jpg');await click('#editor [data-page=gallery]');
   }

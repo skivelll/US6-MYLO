@@ -42,6 +42,9 @@ public:
     virtual bool transfer_active() const { return false; }
     virtual std::string transfer_url() const { return {}; }
     virtual std::string wifi_qr_payload() const { return {}; }
+    virtual bool wifi_join_qr_pending() { return settings().wifi_join_qr_pending; }
+    virtual bool acknowledge_wifi_join_qr() { auto value=settings();value.wifi_join_qr_pending=false;return save_settings(value); }
+    virtual bool change_wifi_password() { return false; }
     virtual std::string status() = 0;
     virtual bool set_datetime(const std::string&) = 0;
     virtual bool date_time_valid() = 0;

@@ -95,6 +95,7 @@ std::atomic<uint32_t> msc_publish_ms{0};
 std::uint32_t usb_sector_count=0;
 // Keep SPI transactions on the same core as the display and SD filesystem.
 // The USB task only copies completed data; the worker never owns a USB pointer.
+String web_prefix;
 namespace {
 struct ReadRequest { uint32_t lba, count; };
 QueueHandle_t read_requests=nullptr,read_results=nullptr;
@@ -374,6 +375,7 @@ public:
         std::uint8_t sound[8];const size_t sound_size=prefs.getBytesLength("sound");
         ShutterTheme theme;
         if(sound_size==sizeof sound&&prefs.getBytes("sound",sound,sizeof sound)==sizeof sound&&read_theme(reinterpret_cast<const char*>(sound),sizeof sound,theme)){board::audio_set_theme(theme.id);}
+        if(value_.wifi_password.empty()){char password[13];for(int i=0;i<12;++i)password[i]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[esp_random()%32];password[12]=0;value_.wifi_password=password;value_.wifi_join_qr_pending=true;auto encoded=encode_settings(value_);prefs.putString("settings",encoded.c_str());}
         prefs.end();
         if(value_.date_stamp&&!clock_set){date_needs_setting=true;value_.date_stamp=false;}}
     Settings settings() override{return value_;}
@@ -387,6 +389,27 @@ public:
                 board::Diagnostics.printf("SOUND muted=%d volume=%u\n",value_.muted,unsigned(value_.volume));
                 success_tone(value_);
             }}return ok;
+    }
+    bool provision_wifi_password() {
+        auto candidate=value_;char password[13];for(int i=0;i<12;++i)password[i]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[esp_random()%32];password[12]=0;candidate.wifi_password=password;candidate.wifi_join_qr_pending=true;
+        Preferences prefs;if(!prefs.begin("mylo",false))return false;auto encoded=encode_settings(candidate);const bool ok=prefs.putString("settings",encoded.c_str())==encoded.size();prefs.end();if(ok)value_=candidate;return ok;
+    }
+    bool acknowledge_wifi_join_qr() override {
+        if(!value_.wifi_join_qr_pending)return true;
+        auto candidate=value_;candidate.wifi_join_qr_pending=false;
+        Preferences prefs;if(!prefs.begin("mylo",false))return false;
+        const auto encoded=encode_settings(candidate);const bool ok=prefs.putString("settings",encoded.c_str())==encoded.size();prefs.end();
+        if(ok)value_=candidate;
+        return ok;
+    }
+    bool change_wifi_password() override {
+        if(transfer_mode!=Transfer::Wifi||!provision_wifi_password())return false;
+        const auto password=value_.wifi_password;
+        server.stop();board::wifi_stop_access_point();
+        if(!board::wifi_start_access_point(password.c_str())){message="Пароль сохранён; Wi-Fi не запустился";return false;}
+        wifi_payload_=std::string("WIFI:T:WPA;S:US6-MYLO;P:")+password+";;";
+        gallery_url_=std::string("http://")+WiFi.softAPIP().toString().c_str()+web_prefix.c_str();server.begin();
+        message="Пароль изменён. Подключитесь по QR";return true;
     }
     void capture() override {
         if(display_dark){message="Сначала включите экран кнопкой BOOT";return;}
@@ -699,7 +722,6 @@ void charge_display_tick(std::uint32_t now,const PowerStatus& power) {
     if(std::uint32_t(now-display_loss_since)>=5000)wake_charge_display("source_unverified");
 }
 
-String web_prefix;
 bool BoardBackend::start_transfer(bool usb) {
     if(board::power_charge_test_active()){message="Сначала остановите проверку заряда";return false;}
     if(transfer_mode!=Transfer::None){message="Передача уже запущена";return false;}
@@ -713,10 +735,10 @@ bool BoardBackend::start_transfer(bool usb) {
         host_ejected=false;transfer_mode=Transfer::Usb;usb_publish_pending=true;transfer_power_work=true;work.retain();
         message="USB: только чтение.\nСкопируйте фотографии,\nзатем извлеките диск\nна компьютере.";return true;
     }
-    char password[13];for(int i=0;i<12;++i)password[i]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[esp_random()%32];password[12]=0;
-    if(!board::wifi_start_access_point(password)){message="Не удалось включить Wi-Fi";return false;}
+    if(value_.wifi_password.empty())return false;
+    if(!board::wifi_start_access_point(value_.wifi_password.c_str())){message="Не удалось включить Wi-Fi";return false;}
     transfer_mode=Transfer::Wifi;
-    wifi_payload_=std::string("WIFI:T:WPA;S:US6-MYLO;P:")+password+";;";
+    wifi_payload_=std::string("WIFI:T:WPA;S:US6-MYLO;P:")+value_.wifi_password+";;";
     char session[36];
     snprintf(session,sizeof session,"/%08lx%08lx%08lx/",(unsigned long)esp_random(),(unsigned long)esp_random(),(unsigned long)esp_random());
     web_prefix=session;

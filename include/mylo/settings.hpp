@@ -10,6 +10,8 @@ struct Settings {
     bool muted = false;
     bool date_stamp = false;
     std::uint8_t shakal = 0; // 0 off, 1 light, 2 strong, 3 legendary
+    std::string wifi_password;
+    bool wifi_join_qr_pending = false;
 };
 Settings normalize_settings(Settings value);
 std::string encode_settings(const Settings& value);

@@ -1,20 +1,30 @@
 #include "mylo/settings.hpp"
 #include <sstream>
 #include <map>
+#include <cctype>
 namespace mylo {
+namespace {
+bool valid_wifi_password(const std::string& value) {
+    if(value.size()!=12)return false;
+    for(unsigned char c:value)if(!std::isalnum(c))return false;
+    return true;
+}
+}
 Settings normalize_settings(Settings value) {
     const int id=int(value.filter);
     if(id<0||id>9||(id>=6&&!recipe_bank().slots[id-6].name[0]))value.filter=FilterId::Clean;
     if (value.brightness < 10 || value.brightness > 100) value.brightness = 80;
     if (value.volume > 100) value.volume = 50;
     if (value.shakal > 3) value.shakal = 0;
+    if(!value.wifi_password.empty()&&!valid_wifi_password(value.wifi_password))value.wifi_password.clear();
     return value;
 }
 std::string encode_settings(const Settings& input) {
     const auto s = normalize_settings(input);
     std::ostringstream out;
     out << "MYLO_SETTINGS 1\nfilter=" << static_cast<int>(s.filter) << "\nbrightness=" << int(s.brightness)
-        << "\nvolume=" << int(s.volume) << "\nmuted=" << s.muted << "\ndate_stamp=" << s.date_stamp << "\nshakal=" << int(s.shakal) << '\n';
+        << "\nvolume=" << int(s.volume) << "\nmuted=" << s.muted << "\ndate_stamp=" << s.date_stamp << "\nshakal=" << int(s.shakal)
+        << "\nwifi_password=" << s.wifi_password << "\nwifi_join_qr_pending=" << s.wifi_join_qr_pending << '\n';
     return out.str();
 }
 Settings decode_settings(const std::string& encoded) {
@@ -24,10 +34,18 @@ Settings decode_settings(const std::string& encoded) {
     std::string line;
     if (!std::getline(input, line) || line != "MYLO_SETTINGS 1") return result;
     std::map<std::string, int> values;
+    std::string wifi_password;
+    bool wifi_password_seen=false;
     while (std::getline(input, line)) {
         const auto split = line.find('=');
         if (split == std::string::npos) continue;
         const auto key = line.substr(0, split), token = line.substr(split + 1);
+        if(key=="wifi_password"){
+            if(wifi_password_seen)return Settings{};
+            wifi_password_seen=true;
+            wifi_password=token;
+            continue;
+        }
         try {
             std::size_t count = 0;
             const auto number = std::stoi(token, &count);
@@ -46,6 +64,8 @@ Settings decode_settings(const std::string& encoded) {
     result.muted = get("muted", 0, 0, 1) != 0;
     result.date_stamp = get("date_stamp", 0, 0, 1) != 0;
     result.shakal = static_cast<std::uint8_t>(get("shakal", 0, 0, 3));
+    result.wifi_password=wifi_password;
+    result.wifi_join_qr_pending=get("wifi_join_qr_pending",0,0,1)!=0;
     return normalize_settings(result);
 }
 }

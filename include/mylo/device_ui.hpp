@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 namespace mylo {
-enum class UiScreen { Viewfinder, Gallery, Photo, Filters, Settings, Transfer, DeleteConfirm, Clock, Power, Charge, UndatedCopy };
+enum class UiScreen { Viewfinder, Gallery, Photo, Filters, Settings, Transfer, DirectCard, DeleteConfirm, Clock, Power, Charge, UndatedCopy };
 class DeviceUi {
 public:
     explicit DeviceUi(UiBackend& backend) : backend_(backend) {}
@@ -67,6 +67,7 @@ private:
     int year_ = 2026, month_ = 1, day_ = 1;
     bool last_focus_failed_ = false;
     bool qr_network_ = false;
+    bool wifi_qr_heading_ = false;
     std::uint32_t last_live_tick_ = 0;
     bool panel_open_ = false;
     std::uint32_t panel_tick_ = 0, notice_tick_ = 0;

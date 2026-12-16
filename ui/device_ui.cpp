@@ -50,7 +50,7 @@ const char* sound_status(const Settings& s) {
 }
 
 bool primary_action(const char* id) {
-    const char* actions[] = {"filter_done", "copy", "set_clock", "wifi", "transfer", "confirm_delete", "charge_toggle"};
+    const char* actions[] = {"filter_done", "copy", "set_clock", "wifi", "transfer", "confirm_delete", "charge_toggle", "change_wifi_password"};
     for(const auto* action : actions) if(std::strcmp(id, action) == 0) return true;
     return false;
 }
@@ -242,7 +242,8 @@ void DeviceUi::build_grid() {
     }
     tile_cursor_=0;
     for(std::size_t i=0;i<photos_.size();++i){
-        auto* tile=button(("photo:"+std::to_string(photos_[i].id)).c_str(),"...",
+        const auto title=std::string("Фото ")+std::to_string(photos_[i].id);
+        auto* tile=button(("photo:"+std::to_string(photos_[i].id)).c_str(),title.c_str(),
                           5+79*(i%3),55+69*(i/3),72,event);
         lv_obj_set_height(tile,63);
     }
@@ -349,11 +350,11 @@ void DeviceUi::build_photo() {
     text(std::to_string(selected_).c_str(),6,63,54);
     text("На весь",6,83,59);
     text("экран",6,99,59);
-    button("rotate","+90",177,68,58,event);
-    button("edit","Фильтр",5,145,110,event);
-    button("copy","Копия",125,145,110,event);
-    button("gallery","Назад",5,194,110,event);
-    button("delete","Удалить",125,194,110,event);
+    button("rotate","↻ Поворот 90°",5,112,230,event);
+    button("edit","Фильтр",5,166,110,event);
+    button("copy","Копия",125,166,110,event);
+    button("gallery","Назад",5,212,110,event);
+    button("delete","Удалить",125,212,110,event);
 }
 void DeviceUi::show(UiScreen screen) {
     if(!root_) return; screen_=screen; lv_obj_clean(root_); controls_.clear(); image_=nullptr; status_=nullptr; capture_visible_=false; lv_img_cache_invalidate_src(&image_descriptor_); frame_={};
@@ -367,7 +368,7 @@ void DeviceUi::show(UiScreen screen) {
     const bool viewfinder=screen==UiScreen::Viewfinder;
     lv_obj_set_style_bg_color(root_,lv_color_hex(viewfinder||fullscreen_?ink:paper),0);
     lv_obj_set_style_text_color(root_,lv_color_hex(viewfinder||fullscreen_?paper:ink),0);
-    const char* titles[]={"US6:MYLO","Галерея","Фотография","Фильтры","Настройки","Передача","Удалить снимок?","Дата для штампа","Питание","Проверка заряда","Копия без даты?"};
+    const char* titles[]={"US6:MYLO","Галерея","Фотография","Фильтры","Настройки","Передача","Прямой доступ к карте","Удалить снимок?","Дата для штампа","Питание","Проверка заряда","Копия без даты?"};
     if(screen==UiScreen::Gallery||(screen==UiScreen::Photo&&!fullscreen_)){
         auto* label=lv_label_create(root_);
         lv_obj_set_pos(label,6,2);lv_obj_set_width(label,228);
@@ -439,28 +440,42 @@ void DeviceUi::show(UiScreen screen) {
     else if(screen==UiScreen::Transfer) {
         const auto url=backend_.transfer_url(), network=backend_.wifi_qr_payload();
         if(backend_.transfer_active() && !url.empty()) {
-            lv_label_set_text(lv_obj_get_child(root_,0),(qr_network_&&!network.empty())?"1. Подключите Wi-Fi":"2. Откройте фото");
+            const bool show_network=(qr_network_||wifi_qr_heading_)&&!network.empty();
+            auto* heading=lv_obj_get_child(root_,0);
+            lv_label_set_text(heading,show_network?"Wi-Fi":"2. Откройте фото");
+            controls_.push_back({"wifi_qr_heading",show_network?heading:nullptr});
             auto* white=lv_obj_create(root_); lv_obj_remove_style_all(white);
-            lv_obj_clear_flag(white,LV_OBJ_FLAG_SCROLLABLE); lv_obj_set_pos(white,38,24); lv_obj_set_size(white,164,164);
+            lv_obj_clear_flag(white,LV_OBJ_FLAG_SCROLLABLE); lv_obj_set_pos(white,48,18); lv_obj_set_size(white,144,144);
             lv_obj_set_style_bg_color(white,lv_color_white(),0); lv_obj_set_style_bg_opa(white,LV_OPA_COVER,0);
-            // 20px quiet zone: at least four modules even for the shortest QR.
-            auto* qr=lv_qrcode_create(white,124,lv_color_black(),lv_color_white()); lv_obj_set_pos(qr,20,20);
-            const auto payload=(qr_network_&&!network.empty())?network:url;
-            if(payload.size()>256 || lv_qrcode_update(qr,payload.data(),payload.size())!=LV_RES_OK) {
+            // 18px quiet zone: at least four modules even for the shortest QR.
+            auto* qr=lv_qrcode_create(white,108,lv_color_black(),lv_color_white()); lv_obj_set_pos(qr,18,18);
+            const auto payload=show_network?network:url;
+            const bool qr_created=payload.size()<=256 && lv_qrcode_update(qr,payload.data(),payload.size())==LV_RES_OK;
+            if(!qr_created) {
                 lv_obj_del(white); bounded_message(root_,"Не удалось создать QR",65,60);
             } else controls_.push_back({"transfer_qr",qr});
-            if(!network.empty()) { button("qr_toggle",qr_network_?"Галерея":"Wi-Fi",5,194,110,event); button("stop_transfer","Завершить",125,194,110,event); }
-            else button("stop_transfer","Завершить",5,194,230,event);
+            if(!network.empty()) {
+                button("qr_toggle",show_network?"Галерея":"Показать Wi-Fi",5,168,110,event);
+                button("change_wifi_password","Сменить пароль",125,168,110,event);
+            }
+            button("stop_transfer","Завершить",5,212,230,event);
+            if(qr_created&&show_network&&backend_.wifi_join_qr_pending())backend_.acknowledge_wifi_join_qr();
         } else {
             const bool active=backend_.transfer_active();
             status_=bounded_message(root_,backend_.status().c_str(),30,active?145:56);
             if(!active) {
                 button("pc","ПК по USB",5,92,230,event);
                 button("wifi","Wi-Fi",5,143,110,event);
-                button("usb","Диск",125,143,110,event);
+                button("more_transfer","Ещё",125,143,110,event);
             }
-            button("stop_transfer",active?"Завершить":"Назад",5,194,230,event);
+            if(active)button("stop_transfer","Завершить",5,194,230,event);
+            else button("stop_transfer","Назад",5,194,230,event);
         }
+    }
+    else if(screen==UiScreen::DirectCard) {
+        text("Карта откроется на компьютере только для чтения. После копирования безопасно извлеките диск.",8,46,224);
+        button("direct_card","Открыть карту",5,125,230,event);
+        button("back","Назад",5,194,230,event);
     }
     else if(screen==UiScreen::DeleteConfirm) {
         text(("Фото "+std::to_string(selected_)+" и все его копии будут удалены.").c_str(),8,45,224);
@@ -650,9 +665,20 @@ void DeviceUi::refresh() {
         if(!live.pixels.empty()) { frame(std::move(live),0,240); if(image_) lv_obj_move_background(image_); }
     }
 }
-void DeviceUi::show_transfer() { qr_network_=!backend_.wifi_qr_payload().empty();show(UiScreen::Transfer); }
+void DeviceUi::show_transfer() {
+    const bool wifi=!backend_.wifi_qr_payload().empty();
+    qr_network_=wifi&&backend_.wifi_join_qr_pending();
+    wifi_qr_heading_=qr_network_;
+    show(UiScreen::Transfer);
+}
 void DeviceUi::shutter() { if(screen_==UiScreen::Transfer || backend_.capture_busy()) return; if(screen_!=UiScreen::Viewfinder) { selected_=0; show(UiScreen::Viewfinder); return; } set_panel(false); notice_tick_=lv_tick_get(); backend_.capture(); refresh(); }
 void DeviceUi::action(const std::string& id) {
+    if(screen_==UiScreen::DirectCard) {
+        if(id=="direct_card") {bool started;{BusyOverlay waiting(root_,"Подключаем карту");started=backend_.start_transfer(true);}if(started)show_transfer();else show(UiScreen::Transfer);}
+        else if(id=="back")show(UiScreen::Transfer);
+        return;
+    }
+    if(screen_==UiScreen::Transfer && id=="more_transfer") {show(UiScreen::DirectCard);return;}
     if(screen_==UiScreen::Viewfinder) {
         if(backend_.capture_busy())return;
         if(id=="finder") {
@@ -674,6 +700,8 @@ void DeviceUi::action(const std::string& id) {
         }
     }
     if(id=="unfocused") { backend_.capture_unfocused(); refresh(); }
+    else if(id=="gallery"&&screen_==UiScreen::Photo) {show(UiScreen::Gallery);}
+    else if(id=="gallery"&&screen_==UiScreen::Photo) {show(UiScreen::Gallery);}
     else if(id=="gallery") {
         if(screen_==UiScreen::Viewfinder){before_=1000000;newer_pages_.clear();}
         show(UiScreen::Gallery);
@@ -689,8 +717,8 @@ void DeviceUi::action(const std::string& id) {
     else if(id=="latest" && !photos_.empty()) {
         selected_=photos_.front().id;fullscreen_=true;show(UiScreen::Photo);
     }
-    else if(id=="fullscreen") {fullscreen_=!fullscreen_;show(UiScreen::Photo);}
     else if(id=="rotate") {turns_=(turns_+1)%4;show(UiScreen::Photo);}
+    else if(id=="fullscreen") {fullscreen_=!fullscreen_;show(UiScreen::Photo);}
     else if(id.rfind("photo:",0)==0) { selected_=static_cast<uint32_t>(std::stoul(id.substr(6))); show(UiScreen::Photo); }
     else if(id=="filters"||id=="edit") {
         if(id=="filters")selected_=0;
@@ -722,6 +750,7 @@ void DeviceUi::action(const std::string& id) {
         charge_action_declined_=!(stop?backend_.stop_charge_test():backend_.start_charge_test());
         charge_declined_result_=backend_.power_status().charge_test_result;refresh_charge();
     }
+    else if(id=="back"&&screen_==UiScreen::DirectCard) show(UiScreen::Transfer);
     else if(id=="back") {
         if(screen_==UiScreen::Filters){
             if(selected_)gallery_edit_.filter=previous_filter_;
@@ -750,21 +779,32 @@ void DeviceUi::action(const std::string& id) {
         }
         if(unknown){show(UiScreen::UndatedCopy);return;}
         const auto result=saved?std::string("Копия сохранена"):backend_.status();
-        if(id=="copy_undated")show(UiScreen::Photo);
+        show(UiScreen::Photo);
         bounded_message(root_,result.c_str(),112,28);
     }
-    else if(id=="delete") show(UiScreen::DeleteConfirm);
+    else if(id=="delete"&&screen_==UiScreen::Photo) show(UiScreen::DeleteConfirm);
+    else if(id=="keep"&&screen_==UiScreen::DeleteConfirm) show(UiScreen::Photo);
     else if(id=="keep") show(UiScreen::Photo);
     else if(id=="confirm_delete") { bool removed; { BusyOverlay waiting(root_,"Удаляем фото"); removed=backend_.remove_photo(selected_); } if(removed) { before_=1000000;newer_pages_.clear(); show(UiScreen::Gallery); } else bounded_message(root_,backend_.status().c_str(),78,32); }
+    else if(id=="transfer"&&screen_==UiScreen::Settings) show(UiScreen::Transfer);
     else if(id=="transfer") show(UiScreen::Transfer);
-    else if(id=="wifi"||id=="usb"||id=="pc") {
+    else if(id=="direct_card"&&screen_==UiScreen::DirectCard) {bool started;{BusyOverlay waiting(root_,"Подключаем карту");started=backend_.start_transfer(true);}if(started)show_transfer();else show(UiScreen::Transfer);}
+    else if((id=="wifi"||id=="usb"||id=="pc") && (screen_==UiScreen::Transfer||screen_==UiScreen::Settings)) {
         bool started;
         { BusyOverlay waiting(root_,id=="wifi"?"Включаем Wi-Fi":"Подключаем USB");
           started=id=="pc"?backend_.start_pc():backend_.start_transfer(id=="usb"); }
         if(started)show_transfer();else show(UiScreen::Transfer);
     }
-    else if(id=="qr_toggle") { qr_network_=!qr_network_; show(UiScreen::Transfer); }
-    else if(id=="stop_transfer") { { BusyOverlay waiting(root_,"Завершаем передачу"); backend_.stop_transfer(); settings_=normalize_settings(backend_.settings()); } show(backend_.transfer_active()?UiScreen::Transfer:UiScreen::Settings); }
+    else if(id=="change_wifi_password"&&screen_==UiScreen::Transfer) {
+        const bool changed=backend_.change_wifi_password();
+        if(changed){qr_network_=true;wifi_qr_heading_=true;show(UiScreen::Transfer);}else bounded_message(root_,"Пароль не изменён",78,24);
+    }
+    else if(id=="qr_toggle") { qr_network_=!qr_network_;wifi_qr_heading_=qr_network_;show(UiScreen::Transfer); }
+    else if(id=="stop_transfer"&&screen_==UiScreen::Transfer) {
+        if(!backend_.transfer_active()) settings_=normalize_settings(backend_.settings());
+        else {BusyOverlay waiting(root_,"Завершаем передачу");backend_.stop_transfer();settings_=normalize_settings(backend_.settings());}
+        show(backend_.transfer_active()?UiScreen::Transfer:UiScreen::Settings);
+    }
     else if(id=="clock") show(UiScreen::Clock);
     else if(id=="clock_back") show(UiScreen::Settings);
     else if(id=="year"||id=="month"||id=="day") { if(id=="year") year_=year_==2099?2020:year_+1; if(id=="month") month_=month_%12+1; if(id=="day") day_=day_%31+1; show(UiScreen::Clock); }

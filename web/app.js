@@ -321,7 +321,9 @@ function init(){
  }
  function clockStatus(){
   $('sync').hidden=!state.can_set_clock;
-  $('clock').textContent=state.clock_valid?'Часы камеры настроены.':'Время камеры не подтверждено. Новый штамп недоступен.';
+   const now=new Date();
+   const date=state.clock_valid?'Сейчас на камере: '+new Intl.DateTimeFormat('ru-RU',{dateStyle:'long',timeStyle:'short'}).format(now)+'. ':'';
+   $('clock').textContent=date+(state.clock_valid?'Часы камеры настроены.':'Время камеры не подтверждено. Новый штамп недоступен.');
  }
  $('sync').onclick=async()=>{
   const now=new Date();
