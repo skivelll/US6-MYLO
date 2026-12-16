@@ -39,6 +39,15 @@ int main() {
         CHECK(!rotate_clockwise(Image{-1,1,{1}}));
         CHECK(!rotate_clockwise(Image{8193,1,{1}}));
     });
+    test("upright_landscape_has_exif_one_and_identical_scan",[]{
+        auto im=fixture(80,60);auto raw=encode_jpeg(im);auto copy=encode_jpeg(im,90,true);
+        CHECK(raw&&copy);auto& b=copy.bytes;
+        CHECK(b.size()==raw.bytes.size()+36);
+        const unsigned at=4+256*b[4]+b[5];
+        CHECK(at+36<b.size());CHECK(b[at+1]==0xe1);CHECK(b[at+20]==0x12);
+        CHECK(b[at+21]==1);CHECK(b[at+28]==1);
+        b.erase(b.begin()+at,b.begin()+at+36);CHECK(b==raw.bytes);
+    });
     test("real_jpeg_encode_decode_dimensions",[]{auto image=fixture();auto jpeg=encode_jpeg(image);CHECK(jpeg);
         CHECK(jpeg.bytes[0]==0xff);CHECK(jpeg.bytes[1]==0xd8);auto decoded=decode_jpeg(jpeg.bytes);CHECK(decoded);
         CHECK(decoded.image.width==800);CHECK(decoded.image.height==600);});

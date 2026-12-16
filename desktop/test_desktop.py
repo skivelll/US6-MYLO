@@ -48,7 +48,7 @@ class Desktop(unittest.TestCase):
             self.assertEqual(request(self.port, "/api/state", self.cookie, **extra)[0], 403)
         for path in ("../index.html", "%2e%2e/web/index.html","evil.jpg"):
             self.assertEqual(request(self.port,"/api/photo/"+path,self.cookie)[0],404)
-        for path in ("/","/app.js","/style.css"):
+        for path in ("/","/app.js","/style.css","/sounds.js","/splash.js"):
             self.assertEqual(request(self.port,path,self.cookie)[0],200)
 
     def test_photo(self):
@@ -73,6 +73,19 @@ class Desktop(unittest.TestCase):
         self.assertEqual(write(DEFAULTS),409)
         self.assertEqual(Gallery(self.data).state()["settings"],changed)
 
+    def test_http_recipes(self):
+        recipe = dict(version=1, name="Клён", p=[-100, 25, 57, 100], base=2)
+        def write(body, revision='"1"'):
+            return request(self.port, "/api/recipe", self.cookie, "PUT", body, **{"If-Match":revision})
+        self.assertEqual(write(dict(slot=1))[0],400)
+        self.assertEqual(write(dict(slot=1, recipe=recipe), "")[0],409)
+        self.assertEqual(write(dict(slot=1, recipe=dict(recipe, name="*")))[0],400)
+        code, response, _ = write(dict(slot=1, recipe=recipe))
+        self.assertEqual(code,200)
+        self.assertEqual(json.loads(response),dict(version=1, recipes=[None,recipe,None,None], revision=2))
+        self.assertEqual(write(dict(slot=1, recipe=None))[0],409)
+        self.assertEqual(write(dict(slot=1, recipe=None),'"2"')[0],200)
+
     def test_folder(self):
         original = self.data / "MYLO_012345.JPG"
         original.write_bytes(sample(0))
@@ -93,7 +106,7 @@ class Desktop(unittest.TestCase):
             self.assertEqual([p["date"] for p in local.state()["photos"]], [date,date])
 
     def test_relaunch_and_idle(self):
-        args = [sys.executable,"-m","desktop.app","--no-browser","--data",str(self.data)]
+        args = [sys.executable,"-m","desktop.app","--demo","--no-browser","--data",str(self.data)]
         with subprocess.Popen(args, stdout=subprocess.PIPE, text=True) as proc:
             try:
                 url = proc.stdout.readline().strip()

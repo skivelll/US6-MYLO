@@ -3,7 +3,8 @@
 #include <map>
 namespace mylo {
 Settings normalize_settings(Settings value) {
-    if (static_cast<int>(value.filter) < 0 || static_cast<int>(value.filter) > 5) value.filter = FilterId::Clean;
+    const int id=int(value.filter);
+    if(id<0||id>9||(id>=6&&!recipe_bank().slots[id-6].name[0]))value.filter=FilterId::Clean;
     if (value.brightness < 10 || value.brightness > 100) value.brightness = 80;
     if (value.volume > 100) value.volume = 50;
     if (value.shakal > 3) value.shakal = 0;
@@ -39,12 +40,12 @@ Settings decode_settings(const std::string& encoded) {
         auto found = values.find(key);
         return found != values.end() && found->second >= low && found->second <= high ? found->second : fallback;
     };
-    result.filter = static_cast<FilterId>(get("filter", 0, 0, 5));
+    result.filter = static_cast<FilterId>(get("filter", 0, 0, 9));
     result.brightness = static_cast<std::uint8_t>(get("brightness", 80, 10, 100));
     result.volume = static_cast<std::uint8_t>(get("volume", 50, 0, 100));
     result.muted = get("muted", 0, 0, 1) != 0;
     result.date_stamp = get("date_stamp", 0, 0, 1) != 0;
     result.shakal = static_cast<std::uint8_t>(get("shakal", 0, 0, 3));
-    return result;
+    return normalize_settings(result);
 }
 }

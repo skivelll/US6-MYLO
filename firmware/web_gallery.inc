@@ -6,7 +6,28 @@ extern const char js_end[] asm("_binary_web_app_js_end");
 extern const char css_start[] asm("_binary_web_style_css_start");
 extern const char css_end[] asm("_binary_web_style_css_end");
 
-static uint32_t web_revision=1;
+extern const char splash_start[] asm("_binary_web_splash_js_start");
+extern const char splash_end[] asm("_binary_web_splash_js_end");
+extern const char sounds_start[] asm("_binary_web_sounds_js_start");
+extern const char sounds_end[] asm("_binary_web_sounds_js_end");
+static uint32_t web_revision=esp_random();
+static const char* update_recipe(const cJSON* root){
+    unsigned slot; Recipe value;
+    if(!recipes::parse(root,slot,value))return "invalid";
+    const auto& old=recipe_bank().slots[slot];
+    if(!strcmp(old.name,value.name)&&old.base==value.base&&!memcmp(old.p,value.p,4))return nullptr;
+    auto current=backend.settings();
+    // Commit Clean before removing its active slot. A reset between the
+    // writes can only leave Clean selected with the old recipe still intact.
+    if(!value.name[0]&&int(current.filter)==int(6+slot)){
+        current.filter=FilterId::Clean;
+        if(!backend.save_settings(current))return "io";
+        ++web_revision;
+    }
+    if(!recipes::store(slot,value))return "io";
+    ++web_revision;
+    return nullptr;
+}
 static String settings_json() {
     const auto s=backend.settings();
     char data[160];
@@ -18,26 +39,39 @@ static String settings_json() {
 static void web_error(int code,const char* why){
     server.send(code,"application/json",String("{\"error\":\"")+why+"\"}");
 }
-static bool update_web_settings(const cJSON* root){
+static bool parse_pc_settings(const cJSON* root,Settings& next){
     if(!cJSON_IsObject(root)||cJSON_GetArraySize(root)!=6)return false;
     auto number=[&](const char* key,int minimum,int maximum){
         auto* item=cJSON_GetObjectItemCaseSensitive(root,key);
         return cJSON_IsNumber(item)&&item->valueint==item->valuedouble&&
                item->valueint>=minimum&&item->valueint<=maximum?item->valueint:-1;
     };
-    int filter=number("filter",0,5),shakal=number("shakal",0,3);
+    int filter=number("filter",0,9),shakal=number("shakal",0,3);
+    if(!filter_name(static_cast<FilterId>(filter)))return false;
     int brightness=number("brightness",10,100),volume=number("volume",0,100);
     auto* mute=cJSON_GetObjectItemCaseSensitive(root,"muted");
     auto* date=cJSON_GetObjectItemCaseSensitive(root,"date_stamp");
     if(filter<0||shakal<0||brightness<0||volume<0||!cJSON_IsBool(mute)||!cJSON_IsBool(date))return false;
-    Settings next;
     next.filter=static_cast<FilterId>(filter);next.shakal=shakal;
     next.brightness=brightness;next.volume=volume;
     next.muted=cJSON_IsTrue(mute);next.date_stamp=cJSON_IsTrue(date);
+    return true;
+}
+static bool update_web_settings(const cJSON* root){
+    Settings next;
+    if(!parse_pc_settings(root,next))return false;
     if(next.date_stamp&&!clock_set){web_error(409,"Сначала задайте дату на камере");return true;}
     if(!backend.save_settings(next))web_error(503,"Ошибка сохранения настроек");
     else {++web_revision;server.send(200,"application/json",settings_json());}
     return true;
+}
+static bool sync_wall_clock(const cJSON* root){
+    auto* stamp=cJSON_GetObjectItemCaseSensitive(root,"unix");
+    if(!cJSON_IsNumber(stamp)||stamp->valuedouble!=stamp->valueint||
+       stamp->valueint<1577836800||stamp->valueint>=2145916800)return false;
+    timeval tv{stamp->valueint,0};
+    if(settimeofday(&tv,nullptr)!=0)return false;
+    clock_set=true;date_needs_setting=false;return true;
 }
 static void gallery_state(){
     // Stream a bounded chunk at a time instead of storing an entire card in RAM.
@@ -51,7 +85,8 @@ static void gallery_state(){
     server.send(200,"application/json","");
     String chunk=R"({"version":1,"mode":"wifi","free":null,"clock_valid":)";
     chunk+=clock_set?"true":"false";
-    chunk+=",\"revision\":"+String(web_revision);
+    chunk+=",\"can_set_clock\":true,\"revision\":"+String(web_revision);
+    chunk+=",\"recipes\":"+recipes::json();
     chunk+=",\"sd\":";chunk+=sd_ok?"true":"false";
     chunk+=",\"settings\":"+settings_json()+",\"photos\":[";
     bool first=true;
@@ -82,18 +117,45 @@ static void serve_gallery(){
         web_error(404,"Сеанс недоступен");return;
     }
     auto path=server.uri().substring(web_prefix.length());
+    if(path=="api/recipe"&&server.method()==HTTP_PUT){
+        if(server.header("If-Match")!=String("\"")+String(web_revision)+"\""){
+            web_error(409,"Обновите список фильтров");return;
+        }
+        const String body=server.arg("plain");
+        if(body.length()>512||!recipes::bounded(body.c_str(),body.length())){
+            web_error(400,"Проверьте рецепт");return;
+        }
+        auto* root=cJSON_ParseWithOpts(body.c_str(),nullptr,true);
+        const char* error=cJSON_IsObject(root)&&cJSON_GetArraySize(root)==2?update_recipe(root):"invalid";
+        cJSON_Delete(root);
+        if(error){web_error(!strcmp(error,"io")?503:400,"Не удалось сохранить рецепт");return;}
+        server.send(200,"application/json",String("{\"version\":1,\"recipes\":")+recipes::json()+",\"revision\":"+String(web_revision)+"}");
+        return;
+    }
+    if(path=="api/clock"&&server.method()==HTTP_PUT){
+        String body=server.arg("plain");
+        if(body.length()>64||!recipes::bounded(body.c_str(),body.length())){web_error(400,"Дата");return;}
+        auto* root=cJSON_ParseWithOpts(body.c_str(),nullptr,true);
+        const bool ok=sync_wall_clock(root);cJSON_Delete(root);
+        if(!ok)web_error(400,"Дата");
+        else server.send(200,"application/json",R"({"clock_valid":true})");
+        return;
+    }
     if(path=="api/settings"&&server.method()==HTTP_PUT){
         if(server.header("If-Match")!=String("\"")+String(web_revision)+"\""){
             web_error(409,"Настройки изменились. Обновите страницу.");return;
         }
         auto body=server.arg("plain");
         if(body.length()>512){web_error(413,"Слишком большой запрос");return;}
+        if(!recipes::bounded(body.c_str(),body.length())){web_error(400,"Проверьте настройки");return;}
         auto* root=cJSON_ParseWithOpts(body.c_str(),nullptr,true);
         if(!update_web_settings(root))web_error(400,"Проверьте настройки");
         cJSON_Delete(root);return;
     }
     if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
     if(path=="")server.send_P(200,"text/html; charset=utf-8",html_start,html_end-html_start);
+    else if(path=="splash.js")server.send_P(200,"application/javascript",splash_start,splash_end-splash_start);
+    else if(path=="sounds.js")server.send_P(200,"application/javascript",sounds_start,sounds_end-sounds_start);
     else if(path=="app.js")server.send_P(200,"application/javascript",js_start,js_end-js_start);
     else if(path=="style.css")server.send_P(200,"text/css",css_start,css_end-css_start);
     else if(path=="api/state")gallery_state();
@@ -105,14 +167,32 @@ static void serve_gallery(){
         if(path.startsWith("api/thumb/") && file.size() && file.size()<=2*1024*1024){
             // Bound decoded size with JPEGDEC, then free the compressed input before encoding.
             Image small;
+            bool upright=false;
             {
                 std::vector<uint8_t> data(file.size());
-                if(file.read(data.data(),data.size())==data.size())
+                if(file.read(data.data(),data.size())==data.size()){
+                    // Our upright derivatives have a minimal IFD. Preserve its
+                    // orientation. Let the browser handle foreign EXIF intact.
+                    for(size_t i=2;i+4<=data.size()&&data[i]==0xff;){
+                        if(data[i+1]==0xda||data[i+1]==0xd9)break;
+                        const size_t len=256*data[i+2]+data[i+3];
+                        if(len<2||len>data.size()-i-2)break;
+                        if(data[i+1]==0xe1&&len>=8&&!memcmp(&data[i+4],"Exif\0\0",6)){
+                            upright=len+2==sizeof upright_exif&&!memcmp(&data[i],upright_exif,sizeof upright_exif);
+                            if(!upright){
+                                if(!file.seek(0)){web_error(503,"Ошибка чтения");return;}
+                                server.streamFile(file,"image/jpeg");return;
+                            }
+                            break;
+                        }
+                        i+=len+2;
+                    }
                     small=decode_small(data.data(),data.size());
+                }
             }
             auto reduced=apply_effects(small,Effects{},240);
             if(reduced){
-                auto jpeg=encode_jpeg(reduced.image,74);
+                auto jpeg=encode_jpeg(reduced.image,74,upright);
                 if(jpeg){
                     server.send_P(200,"image/jpeg",reinterpret_cast<const char*>(jpeg.bytes.data()),jpeg.bytes.size());
                     return;

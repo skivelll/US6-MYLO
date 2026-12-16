@@ -1,5 +1,6 @@
 #include "board_diagnostics.h"
 #include "mylo/diagnostic_buffer.hpp"
+#include <tusb.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/portmacro.h>
 
@@ -19,9 +20,18 @@ public:
         portENTER_CRITICAL(&buffer_mux);buffer.consume(count);portEXIT_CRITICAL(&buffer_mux);
     }
 };
+// USBCDC::write loops until all bytes fit. Let the next tick retry instead.
+struct ConsoleSink {
+    size_t availableForWrite() const {return tud_cdc_connected()?tud_cdc_write_available():0;}
+    size_t write(const uint8_t* bytes,size_t size) {
+        const auto n=tud_cdc_write(bytes,size);
+        if(n)tud_cdc_write_flush();
+        return n;
+    }
+};
 }
 DiagnosticStream Diagnostics;
-void DiagnosticStream::begin(unsigned long baud) {Serial.begin(baud);Serial.setTxTimeoutMs(0);}
+void DiagnosticStream::begin(unsigned long baud) {Serial.setRxBufferSize(2048);Serial.begin(baud);Serial.setTxTimeoutMs(0);}
 int DiagnosticStream::available() {const int count=Serial.available();return count>0?count:0;}
 int DiagnosticStream::read() {return Serial.read();}
 std::size_t DiagnosticStream::write(std::uint8_t byte) {return write(&byte,1);}
@@ -32,10 +42,9 @@ std::size_t DiagnosticStream::write(const std::uint8_t* bytes,std::size_t count)
     return written;
 }
 void DiagnosticStream::tick() {
-    // Sole CDC TX owner. Do not replace availableForWrite with if(Serial): the
-    // pinned core's bool flag requires RTS, unlike TinyUSB's DTR-only TX gate.
     LockedQueue queue;
-    (void)pump_diagnostics(queue,Serial,256);
+    ConsoleSink sink;
+    (void)pump_diagnostics(queue,sink,256);
 }
 std::uint32_t DiagnosticStream::dropped() const {
     portENTER_CRITICAL(&buffer_mux);const auto count=buffer.dropped();portEXIT_CRITICAL(&buffer_mux);

@@ -91,23 +91,24 @@ GalleryPage Gallery::page(std::uint32_t before,std::size_t limit,std::function<b
     if(!result.photos.empty()) result.next_before=result.photos.back().number;
     return result;
 }
-ImageResult Gallery::preview(std::uint32_t id,const Effects& effects,int max_edge) const {
+ImageResult Gallery::preview(std::uint32_t id,const Effects& effects,int max_edge,unsigned turns) const {
     if(!valid_number(id)) return {{},ImageError::InvalidImage};
     const auto bytes=read(root_/"DCIM/100MYLO"/(name(id)+".JPG"));
     if(effects.shakal!=Shakal::None) {
-        auto jpeg=process_jpeg(bytes,effects,max_edge);
+        auto jpeg=process_jpeg(bytes,effects,max_edge,turns);
         if(!jpeg) return {{},jpeg.error};
         return decode_jpeg(jpeg.bytes);
     }
     auto decoded=decode_jpeg(bytes);
+    if(decoded && turns)decoded=rotate_quarters(std::move(decoded.image),turns);
     if(!decoded) return decoded;
     return apply_effects(decoded.image,effects,max_edge);
 }
 ImageResult Gallery::thumbnail(std::uint32_t id,int max_edge) const {return preview(id,Effects{},max_edge);}
-GallerySave Gallery::save_derivative(std::uint32_t id,const Effects& effects) {
+GallerySave Gallery::save_derivative(std::uint32_t id,const Effects& effects,unsigned turns) {
     if(!valid_number(id)) return {{},0,0,GalleryError::NotFound};
     const auto directory=root_/"DCIM/100MYLO";
-    auto processed=process_jpeg(read(directory/(name(id)+".JPG")),effects);
+    auto processed=process_jpeg(read(directory/(name(id)+".JPG")),effects,640,turns);
     if(!processed) return {{},0,0,GalleryError::InvalidImage};
     std::error_code ec; unsigned highest=0;
     fs::directory_iterator it(directory,ec),end;

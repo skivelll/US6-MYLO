@@ -1,0 +1,112 @@
+// node tests/studio_smoke.cjs (uses the same dependencies as web_smoke.cjs).
+// Screens and exported examples are synthetic. Optional private fixture stays in RAM.
+const fs=require('node:fs'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const {execFileSync,spawn}=require('node:child_process');
+const {once}=require('node:events');
+const {pathToFileURL}=require('node:url');
+const {chromium}=require('../build/web-deps/node_modules/playwright-core');
+const {validate,starter,geometry,compatible}=require('../web/app.js');
+const dir=fs.mkdtempSync('build/studio-test-'),out='build/studio-shots/';
+fs.mkdirSync(out,{recursive:true});
+const py=src=>execFileSync('python',['-c','import sys\nfrom PIL import Image,ImageOps,ImageChops,ImageStat\np=sys.argv[1]+"/"\n'+src,dir]);
+async function run(){
+ const kit=starter();
+ assert(compatible(kit[6]));assert(!compatible(kit.at(-1)));
+ validate({version:1,items:kit});
+ for(const patch of [{p:[101,0,0,0]},{curves:[['x']]},{extra:[0]},{fav:4}]){
+  assert.throws(()=>validate({version:1,items:[...kit,{...kit[6],name:'Test',...patch}]}));
+ }
+ for(let turn=0;turn<4;turn++)for(let angle=-45;angle<=45;angle+=5){
+  const {w,h,a,x,y}=geometry(1200,900,{turn,angle,autoCrop:true,crop:83,panX:97,panY:-81,ratio:1.5});
+  assert(Math.abs(w/h-1.5)<1e-6);
+  for(const i of [-1,1])for(const j of [-1,1]){
+   const X=x+i*w/2,Y=y+j*h/2;
+   assert(Math.abs(X*Math.cos(a)+Y*Math.sin(a))<600.001);
+   assert(Math.abs(Y*Math.cos(a)-X*Math.sin(a))<450.001);
+  }
+ }
+ py('im=Image.new("RGB",(320,240))\nfor n,c in enumerate(["red","green","blue","yellow"]):\n x=n%2*160;y=n//2*120;im.paste(c,(x,y,x+160,y+120))\nfor i in range(1,9):\n ex=Image.Exif();ex[274]=i;im.save(p+str(i)+".jpg",quality=98,exif=ex)');
+ const child=spawn('python',['desktop/app.py','--demo','--no-browser','--data',dir,'--idle','60'],{windowsHide:true,stdio:['ignore','pipe','inherit']});
+ let browser;
+ try{
+  const url=(await once(child.stdout,'data'))[0].toString().trim();
+  browser=await chromium.launch({channel:'msedge',headless:true});
+  const page=await browser.newPage({viewport:{width:1380,height:1050}});
+  page.setDefaultTimeout(5000);
+  const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
+  const click=s=>page.locator(s).first().click(),wait=s=>page.waitForSelector(s);
+  const shot=async n=>{await page.evaluate(()=>window.scrollTo(0,0));await page.waitForTimeout(190);await page.screenshot({path:out+n+'.png'})};
+  const download=async(s,name)=>{const [d]=await Promise.all([page.waitForEvent('download'),click(s)]);await d.saveAs(name)};
+  await page.goto(url);await wait('article:last-of-type img[src]');
+  await shot('gallery');await click('#all');await click('#process');await wait('#download:enabled');
+  await click('#right');await download('#renderBatch',dir+'/edits.zip');
+  py('import zipfile,io\nz=zipfile.ZipFile(p+"edits.zip");assert z.testzip() is None and len(z.namelist())==4\nfor name in z.namelist():\n assert Image.open(io.BytesIO(z.read(name))).size==(1200,900)');
+  await click('#undo');await click('#redo');await click('#reset');
+  await click('#editor [data-page=gallery]');await click('article button');await wait('#download:enabled');
+  await download('#download',out+'before.jpg');
+  await page.selectOption('#recipe','9');await download('#download',out+'after.jpg');
+  await page.waitForTimeout(150);
+  const preview=await page.locator('#preview').evaluate(c=>c.toDataURL().split(',')[1]);
+  fs.writeFileSync(dir+'/preview.png',Buffer.from(preview,'base64'));
+  py('a=Image.open(p+"preview.png").convert("RGB")\nb=Image.open("build/studio-shots/after.jpg")\nassert abs(a.width/a.height-b.width/b.height)<.005\nassert max(ImageStat.Stat(ImageChops.difference(a,b.resize(a.size))).mean)<4');
+  console.log('PASS preview vs export, mean error below 4 levels per channel');
+  await click('#compare');await shot('editor');
+  await click('[data-tool=geometry]');await click('#flipX');await click('#flipY');
+  await page.fill('#angle','14.4');await page.selectOption('#ratio','1');await page.fill('#crop','82');
+  await click('[data-tool=curve]');await page.fill('#knot2','199');await shot('curves');
+  await download('#download',dir+'/crop.jpg');
+  py('w,h=Image.open(p+"crop.jpg").size;assert w==h and 200<w<900');
+  await click('#reset');await page.selectOption('#recipe','9');await click('[data-tool=color]');
+  await page.setViewportSize({width:390,height:844});await shot('mobile');
+  await click('#expand');await wait('.viewer.full');await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.viewer.full').count(),0);
+  await page.setViewportSize({width:1380,height:1050});await click('nav [data-page=library]');await shot('filters');
+  await page.setInputFiles('#load',{name:'broken.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({version:1,filter:{...kit[6],extra:[1]}}))});
+  await page.getByText('Проверьте имя и параметры фильтра',{exact:true}).waitFor();
+  await page.selectOption('#cameraRecipes select','0');
+  await page.getByText('Загрузить в камеру',{exact:true}).first().click();
+  await page.getByText(/Фильтр записан/).waitFor();
+  await click('[data-page=settings]');await page.selectOption('[name=filter]','6');await click('#apply');
+  await page.getByText('Сохранено',{exact:true}).waitFor();await shot('settings');await click('#close');
+  console.log('PASS demo USB recipe, filters, crop, RGB curves, batch JPEG, UI screenshots');
+  const settings={filter:0,shakal:0,brightness:80,volume:50,muted:false,date_stamp:false};
+  const photos=Array.from({length:1024},(_,i)=>({name:'MYLO_'+String(i+1).padStart(6,'0')+'.JPG',size:fs.statSync(dir+'/'+(i%8+1)+'.jpg').size}));
+  await page.route('http://mylo.invalid/**',route=>{
+   const path=new URL(route.request().url()).pathname.slice(1);
+   if(['index.html','app.js','style.css','splash.js','sounds.js'].includes(path))return route.fulfill({path:'web/'+path});
+   if(path==='api/state')return route.fulfill({json:{version:1,mode:'wifi',photos,settings}});
+   if(path.startsWith('api/thumb/')||path.startsWith('api/photo/')){
+    const n=+path.match(/\d+/)[0];return route.fulfill({path:dir+'/'+((n-1)%8+1)+'.jpg'});
+   }
+   return route.fulfill({status:404});
+  });
+  await page.goto('http://mylo.invalid/index.html');await wait('#settings');await click('[data-page=gallery]');
+  assert.equal(await page.locator('article').count(),120);await click('#all');
+  assert.match(await page.innerText('#batch'),/1024/);await click('#all');
+  for(let i=1;i<=8;i++){
+   await page.locator('article button:first-child').nth(i-1).click();await wait('#download:enabled');
+   for(let j=0;j<4;j++)await click('#right');
+   await download('#download',dir+'/out'+i+'.jpg');await click('#editor [data-page=gallery]');
+  }
+  py('for n in range(1,9):\n im=ImageOps.exif_transpose(Image.open(p+str(n)+".jpg"));out=Image.open(p+"out"+str(n)+".jpg");assert out.size==im.size and out.getexif().get(274,1)==1,n\n assert max(ImageStat.Stat(ImageChops.difference(im,out)).mean)<4,n');
+  console.log('PASS 1024 records, EXIF 1–8 all pixel comparisons after 4 rotations');
+  await page.goto(pathToFileURL('web/index.html').href);
+  const local=process.env.MYLO_WEB_TEST_JPEG||dir+'/1.jpg';
+  const sha=data=>crypto.createHash('sha256').update(data).digest('hex');
+  const hash=sha(fs.readFileSync(local));
+  await page.evaluate(async()=>{
+   const c=document.createElement('canvas');c.width=32;c.height=64;
+   const blob=await new Promise(done=>c.toBlob(done));
+   const dataTransfer=new DataTransfer();
+   dataTransfer.items.add(new File([blob],'dropped.png',{type:'image/png'}));
+   window.dispatchEvent(new DragEvent('drop',{dataTransfer}));
+  });
+  await wait('#download:enabled');assert.equal(await page.innerText('#filename'),'dropped.png');
+  await page.setInputFiles('#file',local);await page.waitForFunction(()=>document.getElementById('filename').textContent!=='dropped.png');await wait('#download:enabled');
+  await page.selectOption('#recipe','10');await click('#left');await page.waitForTimeout(200);
+  assert(await page.evaluate(()=>document.getElementById('preview').width>100));
+  assert.equal(sha(fs.readFileSync(local)),hash);assert.deepEqual(errors,[]);
+  console.log('PASS standalone preview + SHA256 source invariant',process.env.MYLO_WEB_TEST_JPEG?'walk':'synthetic');
+ }finally{if(browser)await browser.close();if(child.exitCode===null)child.kill()}
+}
+run().catch(e=>{console.error(e);process.exitCode=1});

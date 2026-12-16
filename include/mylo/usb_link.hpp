@@ -12,6 +12,7 @@ public:
 private:
     bool initialized_=false,attached_=true,power_valid_=false,last_power_=false,attach_wait_=false,return_armed_=false;
     unsigned attempts_=0;
+    bool missing_=false;
     std::uint32_t power_since_=0,attached_since_=0,attach_since_=0;
 };
 }

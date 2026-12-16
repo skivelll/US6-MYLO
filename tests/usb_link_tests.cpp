@@ -2,6 +2,14 @@
 #include "test.hpp"
 using namespace mylo;
 int main() {
+    test("late_bus_reset_gets_four_seconds_of_continuous_absence",[]{
+        UsbLinkPolicy p;p.tick(0,true,true,true);
+        CHECK(p.tick(90000,true,true,false)==UsbLinkAction::None);
+        CHECK(p.tick(90100,true,true,true)==UsbLinkAction::None);
+        CHECK(p.tick(96000,true,true,false)==UsbLinkAction::None);
+        CHECK(p.tick(99999,true,true,false)==UsbLinkAction::None);
+        CHECK(p.tick(100000,true,true,false)==UsbLinkAction::Detach);
+    });
     test("usb_never_calls_driver_while_known_power_is_absent",[]{
         UsbLinkPolicy p;
         for(std::uint32_t t=0;t<=10000;t+=100)

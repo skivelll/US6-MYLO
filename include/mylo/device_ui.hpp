@@ -1,6 +1,7 @@
 #pragma once
 #include "mylo/ui_backend.hpp"
 #include <lvgl.h>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -20,7 +21,8 @@ public:
     lv_obj_t* control(const char* id) const;
 private:
     UiBackend& backend_;
-    Settings settings_{};
+    Settings settings_{}, gallery_edit_{};
+    FilterId previous_filter_=FilterId::Clean;
     UiScreen screen_ = UiScreen::Viewfinder;
     lv_obj_t* root_ = nullptr;
     lv_obj_t* status_ = nullptr;
@@ -48,6 +50,20 @@ private:
     UiFrame frame_;
     std::vector<UiPhoto> photos_;
     std::uint32_t selected_ = 0, before_ = 1000000;
+    static constexpr std::size_t page_size=6;
+    std::array<UiFrame,page_size> tiles_{};
+    std::array<lv_img_dsc_t,page_size> descriptors_{};
+    std::vector<std::uint32_t> newer_pages_;
+    bool has_older_=false, fullscreen_=false;
+    unsigned turns_=0;
+    std::size_t tile_cursor_=0;
+    lv_point_t touch_start_{};
+    void read_page();
+    void build_grid();
+    void load_tile();
+    void swipe(bool older);
+    void build_photo();
+    static void photo_pointer(lv_event_t*);
     int year_ = 2026, month_ = 1, day_ = 1;
     bool last_focus_failed_ = false;
     bool qr_network_ = false;

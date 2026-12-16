@@ -2,52 +2,113 @@
 <html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#fff8ed"><meta name="referrer" content="no-referrer">
-<title>US6:MYLO · Камера</title>
+<title>US6:MYLO · Фотостудия</title>
 <link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
-</head><body>
+<script defer src="splash.js"></script><script defer src="sounds.js"></script></head><body>
 <header><div class="bar">
-<h1><svg width="35" height="30" viewBox="0 0 35 30" aria-hidden="true"><path d="M2 3H6V6H10V9H25V6H29V3H33V24H30V27H26V29H9V27H5V24H2Z" fill="currentColor"/><path stroke="#fff8ed" stroke-width="3" d="M10 13V19M25 13V19M16 22H19"/></svg>US6<span>:</span>MYLO</h1>
+<h1><svg width="39" height="34" viewBox="0 0 35 30" aria-hidden="true"><path d="M2 3H6V6H10V9H25V6H29V3H33V24H30V27H26V29H9V27H5V24H2Z" fill="currentColor"/><path stroke="#fff8ed" stroke-width="3" d="M10 13V19M25 13V19M16 22H19"/></svg>US6<span>:</span>MYLO</h1>
 <small id="connection" role="status">Подключение…</small>
 <button id="reload">Обновить</button><button hidden id="close">Выйти</button>
-</div><nav><button data-page="gallery">Фото</button><button data-page="library">Фильтры</button><button data-page="settings">Настройки</button></nav></header>
+</div><nav><button data-page="gallery">Галерея</button><button data-page="editor">Редактор</button><button data-page="library">Фильтры</button><button data-page="settings">Настройки</button><button data-page="device">Камера</button><button data-page="personal">Стиль</button></nav></header>
 <main>
+<input hidden type="file" accept="image/jpeg,image/png,image/webp" multiple id="file">
 <p hidden id="notice" role="alert"></p>
+<div class="row" id="progress" hidden><progress aria-label="Обработка файлов"></progress><span role="status"></span><button id="abort">Отменить</button></div>
 <section id="gallery">
 <div class="bar"><div><h2>Галерея</h2><small id="count"></small></div>
-<button id="all">Выбрать все</button><button class="hot" disabled id="batch">Скачать ZIP</button></div>
+<button class="hot local">＋ Открыть файлы</button></div>
+<div class="bar tools">
+<select id="show" aria-label="Какие снимки показать"><option value="all">Все снимки</option><option value="original">Оригиналы</option><option value="edit">Копии</option><option value="star">★ Избранное</option><option value="local">С компьютера</option></select>
+<select id="sort" aria-label="Сортировка"><option value="source">По имени</option><option value="new">Новые сначала</option><option value="old">Старые сначала</option><option value="size">По размеру</option></select>
+<button id="all" disabled>Выбрать все</button><button id="process" disabled>Обработать</button><button disabled id="batch">Скачать ZIP</button></div>
+<p id="partial" hidden></p>
 <div id="photos"></div>
 <p id="empty">Читаем список фотографий…</p>
+<small class="hint">Перетащите JPEG, PNG или WebP сюда. Файлы остаются на этом устройстве.</small>
 </section>
 <section hidden id="editor">
-<div class="bar"><button data-page="gallery">← Фото</button><strong id="filename"></strong><a id="original" class="btn">Оригинал ↓</a></div>
+<div class="bar"><button data-page="gallery">← Фото</button><strong id="filename"></strong><button class="local">＋ Открыть</button><button id="original">Оригинал ↓</button></div>
 <div class="columns">
-<div><div class="viewer"><canvas id="preview"></canvas><span role="status" id="loading"></span></div>
-<div class="row"><button id="left" aria-label="Повернуть против часовой стрелки">↶ 90°</button>
+<div class="stage">
+<div class="viewer" id="viewer"><canvas id="preview"></canvas><span role="status" id="loading"></span>
+<button id="expand" title="Полный экран (F)" aria-label="Полный экран">⛶</button>
+<div id="magnify"><button id="out" aria-label="Уменьшить">−</button><button id="fit" title="Вписать">100%</button><button id="in" aria-label="Увеличить">+</button></div>
+</div>
+<div class="row toolbar">
+<button id="left" aria-label="Повернуть против часовой стрелки">↶ 90°</button>
 <button id="right" aria-label="Повернуть по часовой стрелке">↷ 90°</button>
-<button id="compare" aria-pressed="false">До</button><button id="reset">Сброс</button></div></div>
+<button id="compare" aria-pressed="false">До / после</button>
+<button id="undo" title="Отменить (Ctrl Z)">Назад</button><button id="redo" title="Повторить (Ctrl Y)">Вперёд</button><button id="reset">Сброс</button></div>
+<label hidden id="splitBox">До <input type="range" min="0" max="100" id="split" value="50"> После</label>
+<small id="batchNote" hidden></small>
+</div>
 <div class="panel">
-<label>Фильтр<select id="recipe"></select></label><div id="sliders"></div>
-<button id="store">Сохранить как фильтр</button>
+<label>Фильтр<select id="recipe"></select></label>
+<div id="tabs" class="row"><button data-tool="color" aria-pressed="true">Цвет</button><button data-tool="geometry">Кадр</button><button data-tool="details">Эффекты</button><button data-tool="curve">Кривые</button><button data-tool="imprint">Дата</button></div>
+<div class="tuning">
+<div id="imprint" hidden>
+<label>Источник<select id="dateSource"><option value="shot">Дата съёмки</option><option value="manual">Вручную</option></select></label>
+<div id="manualFields" hidden><label>Дата<input type="date" id="manualDay" min="0001-01-01" max="9999-12-31"></label></div>
+<label>Добавить время<input id="withTime" type="checkbox"></label>
+<label id="clockField" hidden>Время<input type="time" id="manualClock"></label>
+<small id="dateHint" role="status"></small>
+<div class="row" id="dateChoice"><button id="typeDay">Ввести дату</button><button id="skipDay">Без даты</button></div>
+<label>Стиль<select id="stampStyle"></select></label>
+<label>Шрифт<select id="face"><option value="led">Сегментный</option><option value="pixel">Матричный</option><option value="mono">Моно</option></select></label>
+<label>Формат<select id="pattern"><option>DD.MM.YYYY</option><option>YYYY/MM/DD</option><option>'YY MM DD</option><option>MM-DD-YY</option><option>DD MM 'YY</option></select></label>
+<label>Расположение<select id="corner"><option value="br">Справа внизу</option><option value="bl">Слева внизу</option><option value="tr">Справа вверху</option><option value="tl">Слева вверху</option></select></label>
+<label>Цвет<input type="color" id="inkDate"></label>
+<div id="stampRanges"></div>
+<div class="row"><button id="keepStyle">Сохранить стиль</button><button id="dropStyle">Удалить</button></div>
+</div>
+<div id="color"><div id="sliders"></div></div>
+<div id="geometry" hidden>
+<div class="row"><button id="half">180°</button><button id="flipX">Отразить ↔</button><button id="flipY">Отразить ↕</button></div>
+<label>Горизонт, °<output></output><input type="range" id="angle" min="-45" max="45" step=".1" value="0"></label>
+<label>Убрать пустые края<input type="checkbox" id="autoCrop" checked></label>
+<label>Пропорции<select id="ratio"><option value="0">Исходные</option><option value="1">1 × 1</option><option value="1.33333333">4 × 3</option><option value=".75">3 × 4</option><option value="1.5">3 × 2</option><option value=".66666667">2 × 3</option><option value="1.77777778">16 × 9</option><option value=".5625">9 × 16</option><option value=".8">4 × 5</option></select></label>
+<label>Оставить кадра, %<output></output><input type="range" id="crop" min="10" max="100" value="100"></label>
+<label>Сдвиг по горизонтали<output></output><input type="range" id="panX" min="-100" max="100" value="0"></label>
+<label>Сдвиг по вертикали<output></output><input type="range" id="panY" min="-100" max="100" value="0"></label>
+</div>
+<div id="details" hidden></div>
+<div id="curve" hidden><div class="row"><select id="channel" aria-label="Канал"><option>Красный</option><option>Зелёный</option><option>Синий</option></select><button id="linear">Прямая</button></div><canvas id="graph" width="280" height="136"></canvas><div id="knots"></div></div>
+</div>
+<div class="row"><button id="store">Сохранить как фильтр</button><button id="update" hidden>Обновить фильтр</button></div>
+<small id="compat"></small>
 <hr>
-<label>Шакал<select id="resolution"></select></label>
+<label>Размер<select id="resolution"></select></label>
+<label>Качество JPEG<output></output><input type="range" id="quality" min="30" max="100" value="94"></label>
 <label><span id="stampLabel">Дата съёмки</span><input type="checkbox" id="stamp"></label>
-<button class="hot wide" id="download">Скачать копию ↓</button>
-<small id="outputSize"></small></div>
+<button id="stampShortcut" hidden>Ввести дату вручную</button>
+<small id="outputSize"></small>
+<button class="hot wide" id="download" disabled>Скачать копию ↓</button>
+<button id="renderBatch" class="wide" hidden>Скачать копии в ZIP</button>
+</div>
 </div></section>
-<section hidden id="library"><div class="bar"><h2>Мои фильтры</h2>
-<button class="hot" id="create">+ Создать</button></div>
-<p>Набор для обработки в этом браузере. Перенесите его в другой браузер или сеанс через файл JSON.</p>
-<div class="row"><button id="export">Экспорт</button><button id="import">Импорт</button><input hidden type="file" id="load" accept=".json"><button id="restore">Восстановить заводские</button></div>
+<section hidden id="library"><div class="bar"><h2>Фильтры</h2>
+<button class="hot" id="create">＋ Создать</button></div>
+<div class="row"><button id="export">Экспорт набора</button><button id="import">Импорт JSON</button><input hidden type="file" id="load" accept=".json"><button id="restore">Восстановить заводские</button><button id="onlyStars" aria-pressed="false">★ Избранные</button></div>
+<p id="recipeInfo">Коллекция хранится в этом браузере. Переносите её через файл JSON.</p>
+<div id="cameraRecipes"></div>
 <div id="list"></div></section>
+<section hidden id="personal">
+<div class="bar"><h2>Персонализация</h2>
+<div class="row"><button id="showSplash" aria-pressed="true" aria-controls="splash">Заставка</button>
+<button id="showSounds" aria-pressed="false" aria-controls="sounds">Звук затвора</button></div></div>
+<div id="splash"></div><div hidden id="sounds"></div>
+</section>
 <section hidden id="settings"><h2>Настройки камеры</h2>
 <form id="config"><fieldset class="panel" disabled>
 <h3>Перед съёмкой</h3>
 <label>Фильтр<select name="filter"></select></label><label>Шакал<select name="shakal"></select></label>
 <label>Печатать дату<input type="checkbox" name="date_stamp"></label><small id="clock"></small>
+<button type="button" id="sync" hidden>Передать время на камеру</button>
 <hr><h3>Экран и звук</h3>
 <label>Яркость<output></output><input type="range" name="brightness" min="10" max="100"></label>
 <label>Громкость<output></output><input type="range" name="volume"></label>
 <label>Без звука<input type="checkbox" name="muted"></label>
 <p id="delta"></p><div class="row"><button type="button" id="cancel">Отменить</button><button id="apply" class="hot">Применить</button></div>
 </fieldset></form></section>
+<section hidden id="device"><h2>Камера</h2><div class="panel"><h3>US6:MYLO</h3><div id="spec"></div><button class="hot" id="refresh">Обновить данные</button></div></section>
 </main></body></html>

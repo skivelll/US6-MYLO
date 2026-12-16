@@ -1,4 +1,4 @@
-"""USB v1 candidate. Operates on injected byte streams only. Never opens a port."""
+"""MYL1 binary requests over an injected real or simulated byte stream."""
 import hashlib
 import json
 import struct
@@ -6,11 +6,15 @@ import threading
 import zlib
 from io import BytesIO
 
-from .gallery import MAX_BYTES, NAME, validate
+from .gallery import MAX_BYTES, NAME, SLOTS, Conflict, check_update, validate_bank, with_bank
 
 HEADER = struct.Struct("<4sIII")
 MAGIC = b"MYL1"
-CHUNK = 32768
+CHUNK = 8192
+
+
+class CameraError(Exception):
+    """A user-facing USB error. Does not contain raw device input."""
 
 
 def pack(sequence, data):
@@ -41,30 +45,84 @@ class UsbLink:
     def __init__(self, stream):
         self.stream = stream
         self.sequence = 0
+        self.slots = [None] * SLOTS
         self.lock = threading.Lock()
 
     def _request(self, op, **params):
-        self.sequence += 1
-        request = pack(self.sequence, json.dumps(dict(op=op, **params)).encode())
+        payload = json.dumps(dict(op=op, **params), ensure_ascii=False, separators=(",", ":")).encode()
+        if len(payload)>1024:
+            raise ValueError("Слишком длинный запрос")
+        if hasattr(self.stream, "ready"):
+            self.stream.ready(op)
+        self.sequence = self.sequence % 0xffffffff + 1
+        request = pack(self.sequence, payload)
         if self.stream.write(request) != len(request):
             raise ConnectionError("Запрос передан не полностью")
-        response = json.loads(read_frame(self.stream, self.sequence, 1024*1024))
-        if not isinstance(response, dict) or response.get("version") != 1 or "error" in response:
-            raise ValueError("Камера отклонила запрос")
+        response = json.loads(read_frame(self.stream, self.sequence, 32768))
+        if not isinstance(response, dict) or response.get("version") != 1:
+            raise ValueError("Неизвестный протокол")
+        if "error" in response:
+            error = response["error"]
+            if error == "conflict":
+                raise Conflict("Настройки изменились. Обновите страницу.")
+            if error == "missing":
+                raise FileNotFoundError
+            raise CameraError({"clock_required":"Сначала установите время на камере",
+                               "io":"Ошибка чтения или записи на камере",
+                               "invalid":"Камера отклонила параметры"}.get(error, "Камера отклонила запрос"))
         return response
 
     def state(self):
         with self.lock:
-            result = self._request("state")
-            validate(result["settings"])
-            for file in result["photos"]:
-                if not NAME.fullmatch(file["name"]) or not 0 < file["size"] <= MAX_BYTES:
-                    raise ValueError("Неизвестный файл")
-            return dict(result, mode="usb")
+            photos, seen = [], set()
+            offset = 0
+            for _ in range(512):
+                page = self._request("state", offset=offset)
+                slots = validate_bank(page.get("recipes", [None] * SLOTS))
+                with_bank(page["settings"], slots)
+                if type(page["revision"]) is not int or not 0 <= page["revision"] <= 0xffffffff:
+                    raise ValueError("Неверная ревизия")
+                if offset == 0:
+                    result = page
+                elif page["revision"] != result["revision"] or page.get("recipes") != result.get("recipes"):
+                    raise Conflict("Камера изменила настройки. Обновите список.")
+                for file in page["photos"]:
+                    name, size = file["name"], file["size"]
+                    if (not NAME.fullmatch(name) or type(size) is not int
+                            or not 0 < size <= MAX_BYTES or name in seen):
+                        raise ValueError("Неизвестный файл")
+                    seen.add(name)
+                    photos.append(file)
+                nxt = page.get("next")
+                if nxt is None:
+                    self.slots = slots
+                    return dict(result, photos=photos, mode="usb", next=None)
+                if type(nxt) is not int or not offset < nxt <= 0xffffffff:
+                    raise ValueError("Ошибка курсора")
+                offset = nxt
+            raise CameraError("Слишком много страниц в галерее")
+
+    def clock(self, unix):
+        with self.lock:
+            if self._request("clock", unix=unix).get("clock_valid") is not True:
+                raise CameraError("Камера не подтвердила установку времени")
+            return {"ok":True, "clock_valid":True}
 
     def settings(self, values, revision=None):
         with self.lock:
-            return validate(self._request("settings", settings=validate(values), revision=revision)["settings"])
+            clean = with_bank(values, self.slots)
+            return with_bank(self._request("settings", settings=clean, revision=revision)["settings"], self.slots)
+
+    def recipe(self, slot, recipe, revision):
+        clean = check_update(slot, recipe, revision)
+        with self.lock:
+            result = self._request("recipe", slot=slot, recipe=clean, revision=revision)
+            slots = validate_bank(result["recipes"])
+            if (slots[slot] != clean or type(result["revision"]) is not int
+                    or not 0 <= result["revision"] <= 0xffffffff):
+                raise ValueError("Камера не подтвердила фильтр")
+            self.slots = slots
+            return result
 
     def photo(self, name):
         if not NAME.fullmatch(name):
@@ -96,7 +154,14 @@ class SimulatedCamera:
         command = json.loads(read_frame(BytesIO(packet), self.sequence, 8192))
         photo = b""
         if command["op"] == "state":
-            result = self.gallery.state()
+            start = command.get("offset", 0)
+            if not start:
+                self.snapshot = self.gallery.state()
+            end = start + 128
+            photos = self.snapshot["photos"]
+            result = dict(self.snapshot, photos=photos[start:end], next=end if end < len(photos) else None)
+        elif command["op"] == "recipe":
+            result = self.gallery.recipe(command["slot"], command["recipe"], command["revision"])
         elif command["op"] == "settings":
             values = self.gallery.settings(command["settings"], command["revision"])
             result = dict(settings=values)

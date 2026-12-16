@@ -1,10 +1,25 @@
 {
-  "date": "2026-12-14",
+  "date": "2026-12-15",
+  "return_2026-12-16": {
+    "board_serial": "1051DB40509C",
+    "runtime_port": "COM5",
+    "startup": {"camera": 1, "autofocus": 1, "sd": 1, "diagnostic": 0},
+    "charge_ui_report": "Owner confirms on-camera charge pause works; status LED is red while charging and green while paused. A brief transient during PC connection remains unverified.",
+    "host_pause_command": "p",
+    "host_pause_result": {"ok": 1, "hold": 1, "active": 0, "charge_mA": 0, "fault_history": "00", "fault_current": "00"},
+    "before_pause": {"hold": 0, "active": 1, "charge_mA": 100},
+    "usb_msc_active": 0,
+    "firmware_installed": {"release": "e47e6da9", "offset": "0x10000", "bytes": 1564800, "sha256": "e47e6da9c00c39b9344bacf13cfd2d1c7cb627e2092a159d8234782ac398ad5d", "flash_readback_match": true},
+    "boot_after_flash": {"reset_reason": 0, "camera": 1, "autofocus": 1, "sd": 1, "audio_ready": 1, "audio_error": 0, "photos": 7, "photo_34_bytes": 357349},
+    "host_flasher_incident": "PlatformIO upload target initially wrote current local application and baseline-matching bootloader/partition/otadata. Prepared e47e6da9 was immediately written to app offset 0x10000 and flash-readback verified. Do not use PlatformIO upload for prepared release.",
+    "charge_after_reset": "Automatic charging resumed; host pause p applied again and verified hold=1 active=0 current_valid=0 fault_current=00. Hold is volatile across reset.",
+    "follow_up": "Optionally verify whether PC connection causes a brief charging indication transient. Physical menu navigation, buttons, display, audio and capture acceptance remain to be performed by camera holder."
+  },
   "stage": "working hardware prototype; partial acceptance",
   "board": "LILYGO T-Camera Plus S3 V1.2 / OV5640",
   "installed_main": {
-    "sha256": "06ad8999bb576cd638841ce01407db83da3e20824a610459f0fc05b908756329",
-    "bytes": 1458496,
+    "sha256": "6b7a1c4424d180d569321c007d438b2cf6152d8ba98b1df79d3a20843edef25a",
+    "bytes": 1511200,
     "flash_hash_verified": true,
     "serial_port": "COM5",
     "baud": 115200,
@@ -13,20 +28,46 @@
     "audio_ready": 1,
     "audio_error": 0,
     "wifi_mode_after_test": 0,
-    "latest_change": "Read-only USB export via SD worker. Paint transfer screen before publishing media, refresh counters after reads settle.",
-    "latest_validation": "Flash verified, COM5 SD=1 camera=1 AF=1. Charge hold verified.",
-    "boot_id": "f3e9febb"
+    "latest_change": "USB retry guard and multi-sector reads",
+    "latest_validation": "MSC returned 357349 bytes CRC32 4ee6c2cf, later disk 51, reset_reason=6. Not stable.",
+    "boot_id": "26f1c9ba"
   },
   "prepared_main": {
-    "date": "2026-12-14",
-    "bytes": 1497120,
-    "sha256": "9d865702d6bf0e6f6e7f974bc995f6c96ee61c88fc980594c3daebe2f37d6ecf",
+    "date": "2026-12-15",
+    "bytes": 1564800,
+    "sha256": "e47e6da9c00c39b9344bacf13cfd2d1c7cb627e2092a159d8234782ac398ad5d",
     "installed": false,
-    "changes_after_installed_image": "Plan A shutter, SD bar, capture date records, shared Wi-Fi client",
-    "validation": "155 host tests, UI self-test, mylo + diagnostics built, boot layout matched. Hardware pending."
+    "changes_after_installed_image": "Exclusive MYL1 PC mode, bounded CDC writes, clock, Studio, gallery grid, MYR1 bank and EXIF for copies",
+    "validation": "Offline only. See STUDIO.md and USB_RETURN.md"
+  },
+  "prepared_diagnostics": {
+    "bytes": 1566592,
+    "sha256": "6a119576b681a69704ee90f67131f40cba1a7cbe46efc61844b1b64abbca1bf3",
+    "installed": false
+  },
+  "pre_usb_timing": {
+    "sha256": "94101f129dcb1df709bfc2af89763d3f7abf293464618cb5464afb8ec8a4f63d",
+    "bytes": 1510704,
+    "flash_hash_verified": true,
+    "serial_port": "COM5",
+    "baud": 115200,
+    "diagnostic": 0,
+    "camera": 1,
+    "audio_ready": 1,
+    "audio_error": 0,
+    "wifi_mode_after_test": 0,
+    "latest_change": "Parallel JPEG band correction during original write, serial z readback",
+    "latest_validation": "Flash verified, COM5 SD=1 camera=1 AF=1. Charge hold verified.",
+    "boot_id": "83704f0c"
   },
   "validation": {
-    "host_tests_passed": 155,
+    "sd_write_16mhz": {"id":34,"save_ms":1443,"frame_to_done_ms":1453,"original_crc32":"4ee6c2cf","edit_crc32":"32cc6e45","readback_crc_match":true,"both_decoded":true,"previous_id_33":"USB interrupted; both JPEGs verified after RST"},
+    "gallery_preview": {"photo":31,"crc32":"fe28bee6","baseline_ms":3022,"cold_ms":1003,"ui_photo":30,"ui_ms":883,"cached_ms":2,"includes_lcd_flush":false},
+    "gallery_scan": {"entries":32,"old_ms":518,"names_ms":[29,28],"ui_list_ms":28,"ui_space_ms":1,"user_confirmed":true},
+    "bands_31": {"mean":35,"evidence":423092,"output_bytes":622792,"processing_and_save_ms":3785,"live_view_returned":true},
+    "plan_b_walk": {"before":"06ad8999","originals":18,"bytes":6098556,"resolution":"2560x1920","sha256_and_decode":true,"ejected":true,"manifest":"E:/US6CAM/Photos/2026-12-14_walk/verified.json"},
+    "offline_20261215": {"camera_connected":false,"flashed":false,"desktop_tests":19,"walk_jpegs":18,"sha256_unchanged_this_run":18,"historical_hash_mismatches":14,"real_usb_pending":true,"studio_exif_cases":8,"palette_samples":23136,"gallery_fixture_count":1024},
+    "host_tests_passed": 170,
     "plan_a_20261214": {
       "hardware_access": false,
       "desktop_tests": 7,

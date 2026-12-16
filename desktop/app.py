@@ -1,4 +1,4 @@
-"""Loopback-only MYLO gallery. No USB probing or persistent background service."""
+"""Loopback-only MYLO gallery. USB discovery starts on demand in camera mode."""
 import argparse
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,12 +16,20 @@ import webbrowser
 if not __package__ and not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop.gallery import Gallery, Conflict, thumbnail
-from desktop.usb_link import SimulatedUsb
+from desktop.usb_link import CameraError, SimulatedUsb
 
 WEB = (Path(sys._MEIPASS) if getattr(sys, "frozen", False)
        else Path(__file__).resolve().parents[1]) / "web"
-STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+STATIC = {"/sounds.js": ("sounds.js", "text/javascript"), "/splash.js": ("splash.js", "text/javascript"),
+          "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css")}
+
+
+def unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Повтор поля JSON")
+    return obj
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -83,13 +91,24 @@ class Handler(BaseHTTPRequestHandler):
                 if path.startswith("/api/thumb/"):
                     data = thumbnail(data)
                 return self.reply(data, mime="image/jpeg")
-        elif self.command == "PUT" and path == "/api/settings":
+        elif self.command == "PUT" and path in ("/api/settings", "/api/clock", "/api/recipe"):
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 4096 or self.headers.get_content_type() != "application/json":
                 return self.reply({"error": "Требуется JSON до 4096 байт"}, 400)
-            body = json.loads(self.rfile.read(size))
+            body = json.loads(self.rfile.read(size), object_pairs_hook=unique_object)
+            if path == "/api/clock":
+                if not hasattr(gallery, "clock"):
+                    return self.reply({"error":"Нет подключённой камеры"}, 400)
+                if not isinstance(body, dict) or set(body) != {"unix"}:
+                    raise ValueError("Ожидается только время камеры")
+                return self.reply(gallery.clock(body["unix"]))
             revision = self.headers.get("If-Match")
-            return self.reply(gallery.settings(body, int(revision.strip('"')) if revision else None))
+            revision = int(revision.strip('"')) if revision else None
+            if path == "/api/recipe":
+                if not isinstance(body, dict) or set(body) != {"slot", "recipe"}:
+                    raise ValueError("Неверный запрос фильтра")
+                return self.reply(gallery.recipe(body["slot"], body["recipe"], revision))
+            return self.reply(gallery.settings(body, revision))
         elif self.command == "POST" and path == "/api/close":
             self.reply({"ok": True})
             self.server.closing.set()
@@ -101,6 +120,8 @@ class Handler(BaseHTTPRequestHandler):
             self.request_action()
         except Conflict as exc:
             self.reply({"error": str(exc)}, 409)
+        except CameraError as exc:
+            self.reply({"error": str(exc)}, 503)
         except FileNotFoundError:
             self.reply({"error": "Нет папки или снимка. Обновите список."}, 404)
         except (ValueError, RecursionError):
@@ -148,6 +169,11 @@ class Server(ThreadingHTTPServer):
                 if not self.active and time.monotonic() - self.last > idle:
                     return
 
+    def server_close(self):
+        super().server_close()
+        if hasattr(self.gallery, "close"):
+            self.gallery.close()
+
 
 def acquire(file):
     if os.name == "nt":
@@ -162,16 +188,22 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("dropped_folder", nargs="?", type=Path)
     parser.add_argument("--folder", type=Path)
+    parser.add_argument("--demo", action="store_true", help="Демо без поиска USB-устройств")
+    parser.add_argument("--local", action="store_true", help="Пустой редактор без USB")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--idle", type=int, default=900)
     parser.add_argument("--data", type=Path, default=Path(os.getenv("LOCALAPPDATA", Path.home()))/"US6-MYLO")
     args = parser.parse_args()
     args.data.mkdir(parents=True, exist_ok=True)
     folder = args.folder or args.dropped_folder
-    if folder and (folder.is_symlink() or not folder.is_dir()):
-        raise ValueError("Папка недоступна")
+    if sum(map(bool, (args.demo, args.local, args.folder, args.dropped_folder))) > 1:
+        parser.error("Выберите один источник снимков")
+    single = bool(folder and folder.is_file() and folder.suffix.lower() in {".jpg", ".jpeg"})
+    if folder and (folder.is_symlink() or not (folder.is_dir() or single)):
+        raise ValueError("Укажите папку камеры или JPEG")
     if folder:
         folder = folder.resolve()
+    source = str(folder) if folder else ("demo" if args.demo else "local" if args.local else "usb")
     session = args.data / "session.json"
 
     def launch(url):
@@ -193,20 +225,24 @@ def main():
                     time.sleep(.1)
             else:
                 raise OSError("Повторите запуск через несколько секунд")
-            if record["folder"] != str(folder):
+            if record.get("source") != source:
                 raise ValueError("Сначала завершите другой сеанс в браузере")
             launch(f"http://127.0.0.1:{int(record['port'])}/open/{record['secret']}")
             return
-        gallery = Gallery(args.data, folder)
-        if folder is None:
-            gallery = SimulatedUsb(gallery)
+        if folder or args.local:
+            gallery = Gallery(args.data, folder, local=args.local or single)
+        elif args.demo:
+            gallery = SimulatedUsb(Gallery(args.data))
+        else:
+            from desktop.serial_camera import SerialCamera
+            gallery = SerialCamera()
         try:
             srv = Server(gallery, 48761)
         except OSError:
             srv = Server(gallery)
         with srv:
             session.write_text(json.dumps(dict(port=srv.server_port, secret=srv.secret,
-                                               folder=str(folder))), encoding="utf-8")
+                                               source=source)), encoding="utf-8")
             try:
                 launch(srv.invitation)
                 srv.run(max(1, args.idle))

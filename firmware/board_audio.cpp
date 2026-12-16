@@ -1,6 +1,7 @@
 #include "board_diagnostics.h"
 #include "board_audio.h"
 #include "mylo/shutter.hpp"
+#include "mylo/sound_theme.hpp"
 #include "board_pins.h"
 #include <Arduino.h>
 #include <driver/i2s.h>
@@ -16,7 +17,7 @@ constexpr i2s_port_t port=I2S_NUM_1;
 constexpr unsigned sample_rate=16000, block_frames=128, ramp_frames=160;
 constexpr std::int16_t sine[]{0,12539,23170,30273,32767,30273,23170,12539,
                              0,-12539,-23170,-30273,-32767,-30273,-23170,-12539};
-struct Request {unsigned milliseconds;int peak;bool diagnostic;bool shutter=false;};
+struct Request {unsigned milliseconds;int peak;bool diagnostic;bool shutter=false;unsigned theme=0;};
 QueueHandle_t requests=nullptr;
 TaskHandle_t worker_task=nullptr;
 BaseType_t worker_core=0;
@@ -25,6 +26,7 @@ std::atomic<bool> ready{false}, busy{false};
 // Includes queued and dequeued requests, including the dequeue -> busy gap.
 std::atomic<unsigned> outstanding{0};
 std::atomic<int> last_error{ESP_OK};
+std::atomic<unsigned> theme_id{0};
 std::atomic_flag lifecycle=ATOMIC_FLAG_INIT;
 struct LifecycleGuard {
     bool acquired=!lifecycle.test_and_set();
@@ -64,6 +66,7 @@ void worker(void*) {
         busy=true;last_error=ESP_OK;
         const auto started=millis();
         const unsigned frames=sample_rate*request.milliseconds/1000;
+        const auto clip=shutter_clip(request.theme);
         std::size_t pcm_bytes=0,tail_bytes=0;
         bool ok=true;
         Diagnostics.printf("AUDIO start diagnostic=%d duration_ms=%u peak=%d rate=%u channels=2\n",
@@ -73,7 +76,7 @@ void worker(void*) {
             for(unsigned i=0;i<count;++i){
                 const unsigned n=position+i;
                 const unsigned ramp=std::min(ramp_frames,std::min(n,frames-1-n));
-                const auto value=request.shutter?shutter_sample(n,request.peak):
+                const auto value=request.shutter?clip.sample(n,request.peak):
                     static_cast<std::int16_t>(int(sine[n%16])*request.peak/32767*int(ramp)/int(ramp_frames));
                 samples[i*2]=value;samples[i*2+1]=value;
             }
@@ -156,7 +159,16 @@ bool audio_play_success(std::uint8_t volume,bool muted) {
 bool audio_play_diagnostic() {return enqueue({240,4096,true});}
 bool audio_play_shutter(std::uint8_t volume,bool muted) {
     const int peak=shutter_peak(volume,muted);
-    return peak && enqueue({shutter_ms,peak,false,true});
+    const unsigned id=theme_id.load();
+    const unsigned frames=shutter_clip(id).frames;
+    if(!peak||!frames)return true;
+    const unsigned ms=(frames*1000+sample_rate-1)/sample_rate;
+    return enqueue({ms,peak,false,true,id});
+}
+bool audio_set_theme(std::uint8_t id) {
+    if(id>7)return false;
+    theme_id=id;
+    return true;
 }
 bool audio_ready() {return ready.load();}
 bool audio_busy() {return outstanding.load()!=0;}

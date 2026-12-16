@@ -79,6 +79,15 @@ ImageResult rotate_counterclockwise(const Image& source) {
             source.pixels[static_cast<std::size_t>(y)*source.width+x];
     return {std::move(result),ImageError::None};
 }
+ImageResult rotate_quarters(Image image,unsigned turns) {
+    if(!valid_image(image))return {{},ImageError::InvalidImage};
+    switch(turns%4) {
+        case 1: return rotate_clockwise(image);
+        case 2: std::reverse(image.pixels.begin(),image.pixels.end()); break;
+        case 3: return rotate_counterclockwise(image);
+    }
+    return {std::move(image),ImageError::None};
+}
 ImageResult rotate_clockwise(const Image& source) {
     if(!valid_image(source)) return {{},ImageError::InvalidImage};
     Image result{source.height,source.width,std::vector<std::uint16_t>(source.pixels.size())};
@@ -106,7 +115,7 @@ ImageResult decode_jpeg(const std::vector<std::uint8_t>& bytes, std::size_t max_
     return {std::move(image),ImageError::None};
 }
 #endif
-JpegResult encode_jpeg(const Image& image, int quality) {
+JpegResult encode_jpeg(const Image& image, int quality, bool upright) {
     if(!valid_image(image) || quality<1 || quality>100) return {{},0,0,ImageError::InvalidImage};
     std::vector<std::uint8_t> rgb(image.pixels.size()*3);
     for(std::size_t i=0;i<image.pixels.size();++i) {
@@ -122,6 +131,15 @@ JpegResult encode_jpeg(const Image& image, int quality) {
     };
     if(!stbi_write_jpg_to_func(callback,&result.bytes,image.width,image.height,3,rgb.data(),quality))
         return {{},0,0,ImageError::EncodeFailed};
+    if(upright) {
+        // stbi writes JFIF APP0 first. A deliberate landscape edit must not
+        // get the raw sensor rotation a second time in a MYLO client.
+        auto& b=result.bytes;
+        if(b.size()<6)return {{},0,0,ImageError::EncodeFailed};
+        const std::size_t at=b[2]==0xff&&b[3]==0xe0?4+256*b[4]+b[5]:2;
+        if(at>b.size())return {{},0,0,ImageError::EncodeFailed};
+        b.insert(b.begin()+at,upright_exif,upright_exif+sizeof upright_exif);
+    }
     return result;
 }
 ImageResult apply_effects(const Image& source,const Effects& effects,int max_edge) {
@@ -146,12 +164,13 @@ ImageResult apply_effects(const Image& source,const Effects& effects,int max_edg
     return {std::move(output),ImageError::None};
 }
 #ifndef MYLO_NO_JPEG_DECODE
-JpegResult process_jpeg(const std::vector<std::uint8_t>& bytes,const Effects& effects,int max_edge) {
+JpegResult process_jpeg(const std::vector<std::uint8_t>& bytes,const Effects& effects,int max_edge,unsigned turns) {
     auto decoded=decode_jpeg(bytes);
+    if(decoded && turns)decoded=rotate_quarters(std::move(decoded.image),turns);
     if(!decoded) return {{},0,0,decoded.error};
     auto processed=apply_effects(decoded.image,effects,max_edge);
     if(!processed) return {{},0,0,processed.error};
-    return encode_jpeg(processed.image,effect_quality(effects.shakal));
+    return encode_jpeg(processed.image,effect_quality(effects.shakal),true);
 }
 #endif
 }

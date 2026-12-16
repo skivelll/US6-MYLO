@@ -27,9 +27,17 @@ public:
     // Bounded page only. before=1000000 means newest; return IDs descending.
     virtual std::vector<UiPhoto> photos(std::uint32_t before = 1000000, std::size_t limit = 3) = 0;
     virtual UiFrame preview(std::uint32_t id, const Settings&) = 0;
+    virtual UiFrame thumbnail(std::uint32_t id) { return preview(id, Settings{}); }
+    virtual UiFrame preview_rotated(std::uint32_t id, const Settings& s, unsigned turns) {
+        return turns ? UiFrame{} : preview(id,s);
+    }
+    virtual bool save_copy_rotated(std::uint32_t id, const Settings& s, unsigned turns) {
+        return !turns && save_copy(id,s);
+    }
     virtual bool save_copy(std::uint32_t id, const Settings&) = 0;
     virtual bool remove_photo(std::uint32_t id) = 0;
     virtual bool start_transfer(bool usb) = 0;
+    virtual bool start_pc() {return false;}
     virtual void stop_transfer() = 0;
     virtual bool transfer_active() const { return false; }
     virtual std::string transfer_url() const { return {}; }

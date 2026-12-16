@@ -1,5 +1,6 @@
 #include "host_backend.hpp"
 #include "mylo/gallery.hpp"
+#include "mylo/sound_theme.hpp"
 #include "test.hpp"
 #include <chrono>
 #include <filesystem>
@@ -12,6 +13,29 @@ struct Card {
     ~Card(){std::error_code ec;fs::remove_all(root,ec);}
 };
 int main(){
+    test("shutter_theme_crc_mute_limits_and_original",[]{
+        char encoded[]={'M','Y','A','1',6,42,62,82};
+        ShutterTheme value;
+        CHECK(read_theme(encoded,sizeof encoded,value)&&value.id==6&&value.volume==42);
+        for(auto& b:encoded){
+            b^=1;CHECK(!read_theme(encoded,sizeof encoded,value));b^=1;
+        }
+        CHECK(!read_theme(encoded,7,value));
+        CHECK(shutter_clip(7).frames==0);
+        for(unsigned index=0;index<7;index++){
+            auto clip=shutter_clip(index);
+            CHECK(clip.frames&&clip.frames<6400);
+            int max=0;
+            for(unsigned n=0;n<clip.frames;++n){
+                CHECK(!clip.sample(n,shutter_peak(100,true)));
+                const auto sample=clip.sample(n,4096);
+                if(index==0)CHECK(sample==shutter_sample(n,4096));
+                max=std::max(max,std::abs(int(sample)));
+                CHECK(clip.sample(n,65535)==sample);
+            }
+            CHECK(max>0&&max<=4096&&clip.sample(clip.frames,4096)==0);
+        }
+    });
     test("date_is_bound_to_photo_even_after_clock_change_restart_and_missing_metadata",[]{
         Card card;
         auto backend=create_backend(card.root.string(),"");
@@ -90,5 +114,10 @@ int main(){
         CHECK(backend->transfer_url().empty());
         backend->capture();CHECK(backend->photos(1000000,3).size()==2);
         CHECK(!backend->start_transfer(true)); // never pretend desktop is USB MSC hardware
+        CHECK(backend->start_pc());
+        CHECK(!backend->start_transfer(false));
+        CHECK(!backend->remove_photo(number));
+        backend->capture();
+        backend->stop_transfer();CHECK(backend->photos(1000000,3).size()==2);
     });
 }

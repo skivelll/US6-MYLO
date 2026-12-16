@@ -1,4 +1,5 @@
 #include "mylo/gallery.hpp"
+#include "mylo/gallery_index.hpp"
 #include "mylo/photo_store.hpp"
 #include "test.hpp"
 #include <chrono>
@@ -13,6 +14,33 @@ struct Directory {
 std::vector<std::uint8_t> read_file(const fs::path& path){std::ifstream f(path,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
 std::vector<std::uint8_t> fixture(){return encode_jpeg(Image{80,60,std::vector<std::uint16_t>(4800,0xf800)}).bytes;}
 int main(){
+    test("gallery_index_bounds_rebuild_and_sparse_pages",[]{
+        GalleryIndex index;index.begin();
+        for(auto id:{0,1,31,32,4095,999999,1000000})index.mark(id);
+        std::vector<unsigned> page;auto collect=[&](unsigned id){page.push_back(id);};
+        index.page(1000000,3,collect);CHECK(page.empty());index.finish();
+        index.page(1000000,3,collect);CHECK(page==std::vector<unsigned>({999999,4095,32}));
+        page.clear();index.page(32,6,collect);CHECK(page==std::vector<unsigned>({31,1}));
+        index.mark(999999,false);page.clear();index.page(1000000,1,collect);CHECK(page[0]==4095);
+        index.begin();index.finish();page.clear();index.page(1000000,6,collect);CHECK(page.empty());
+    });
+    test("rotated_copy_keeps_pixels_and_source",[]{
+        Directory d;const auto jpeg=fixture();auto original=PhotoStore(d.root).save_original(jpeg);
+        CHECK(original);Gallery gallery(d.root);
+        for(unsigned turns=0;turns<5;++turns){
+            auto saved=gallery.save_derivative(1,Effects{},turns);CHECK(saved);
+            auto preview=gallery.preview(1,Effects{},240,turns);CHECK(preview);
+            auto decoded=decode_jpeg(read_file(saved.path));CHECK(decoded);
+            CHECK(decoded.image.width==(turns%2?60:80));CHECK(decoded.image.height==(turns%2?80:60));
+            CHECK(decoded.image.width==preview.image.width);CHECK(decoded.image.height==preview.image.height);
+            CHECK(read_file(original.path)==jpeg);
+        }
+        const Image input{3,2,{1,2,3,4,5,6}};
+        CHECK(rotate_quarters(input,1).image.pixels==std::vector<std::uint16_t>({4,1,5,2,6,3}));
+        CHECK(rotate_quarters(input,2).image.pixels==std::vector<std::uint16_t>({6,5,4,3,2,1}));
+        CHECK(rotate_quarters(input,3).image.pixels==std::vector<std::uint16_t>({3,6,2,5,1,4}));
+        CHECK(rotate_quarters(input,4).image.pixels==input.pixels);
+    });
     test("gallery_cursor_paging_skips_corrupt_and_foreign",[]{Directory d;PhotoStore store(d.root);auto jpeg=fixture();
         for(int i=0;i<5;++i)CHECK(store.save_original(jpeg));
         const auto dir=d.root/"DCIM/100MYLO";std::ofstream(dir/"MYLO_999999.JPG")<<"bad";std::ofstream(dir/"foreign.txt")<<"keep";

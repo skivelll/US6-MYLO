@@ -6,6 +6,11 @@
 #include <vector>
 
 namespace mylo {
+// TIFF IFD0 with a single SHORT Orientation=1. No private metadata.
+inline constexpr std::uint8_t upright_exif[]={
+    0xff,0xe1,0,34,'E','x','i','f',0,0,'I','I',42,0,8,0,0,0,
+    1,0,0x12,1,3,0,1,0,0,0,1,0,0,0,0,0,0,0
+};
 struct Image { int width = 0, height = 0; std::vector<std::uint16_t> pixels; };
 enum class ImageError { None, InvalidJpeg, TooLarge, InvalidImage, InvalidDate, EncodeFailed };
 struct ImageResult {
@@ -30,7 +35,8 @@ bool valid_date(CivilDate date);
 ImageResult rotate_clockwise(const Image& source);
 ImageResult rotate_counterclockwise(const Image& source);
 ImageResult decode_jpeg(const std::vector<std::uint8_t>& bytes, std::size_t max_pixels = 16000000);
-JpegResult encode_jpeg(const Image& image, int quality = 90);
+JpegResult encode_jpeg(const Image& image, int quality = 90, bool upright = false);
 ImageResult apply_effects(const Image& source, const Effects& effects, int max_edge = 640);
-JpegResult process_jpeg(const std::vector<std::uint8_t>& bytes, const Effects& effects, int max_edge = 640);
+ImageResult rotate_quarters(Image image, unsigned turns);
+JpegResult process_jpeg(const std::vector<std::uint8_t>& bytes, const Effects& effects, int max_edge = 640, unsigned turns = 0);
 }

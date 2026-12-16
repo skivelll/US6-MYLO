@@ -4,7 +4,10 @@
 
 namespace mylo {
 namespace {
-bool valid(FilterId id) { return static_cast<int>(id) >= 0 && static_cast<int>(id) < 6; }
+bool valid(FilterId id) {
+    const int k=int(id);
+    return k>=0 && (k<6 || (k<10 && recipe_bank().slots[k-6].name[0]));
+}
 int clamp(int value) { return std::clamp(value, 0, 255); }
 std::uint16_t transform(FilterId id, std::uint16_t pixel) {
     if (id == FilterId::Clean) return pixel;
@@ -45,7 +48,8 @@ std::uint16_t transform(FilterId id, std::uint16_t pixel) {
 }
 const char* filter_name(FilterId id) {
     const char* names[]{"ЧИСТО", "ТЁПЛАЯ ПАМЯТЬ", "ЛЕТО 2007", "ХОЛОДНЫЙ ДВОР", "РОЗОВЫЙ ШУМ", "Ч/Б ДЕЛА"};
-    return valid(id) ? names[static_cast<int>(id)] : nullptr;
+    if(!valid(id))return nullptr;
+    return int(id)<6?names[int(id)]:recipe_bank().slots[int(id)-6].name;
 }
 bool filter_rgb565(FilterId filter, const std::uint16_t* source,
                    std::uint16_t* destination, std::size_t count) {
@@ -55,7 +59,23 @@ bool filter_rgb565(FilterId filter, const std::uint16_t* source,
     const auto to = reinterpret_cast<std::uintptr_t>(destination);
     const auto distance = from > to ? from - to : to - from;
     if (from != to && distance < count * sizeof(std::uint16_t)) return false;
-    for (std::size_t i = 0; i < count; ++i) destination[i] = transform(filter, source[i]);
+    if(int(filter)<6){
+        for(std::size_t i=0;i<count;++i)destination[i]=transform(filter,source[i]);
+        return true;
+    }
+    const auto& recipe=recipe_bank().slots[int(filter)-6];
+    const auto* p=recipe.p;
+    for(std::size_t i=0;i<count;++i){
+        const auto v=transform(static_cast<FilterId>(recipe.base),source[i]);
+        const int r=((v>>11)*255+15)/31,g=(((v>>5)&63)*255+31)/63,b=((v&31)*255+15)/31;
+        const int y=(77*r+150*g+29*b+128)>>8;
+        auto adjust=[&](int c,int warmth){
+            const int a=((y-128)*100+(c-y)*(100+p[2]))*(100+p[1]);
+            return clamp((a+5000+10000*(128+p[0])+5500*warmth)/10000);
+        };
+        destination[i]=std::uint16_t(((adjust(r,p[3])*31+127)/255)<<11 |
+                        ((adjust(g,0)*63+127)/255)<<5 | ((adjust(b,-p[3])*31+127)/255));
+    }
     return true;
 }
 }

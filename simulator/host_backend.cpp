@@ -2,6 +2,7 @@
 #include "http_server.hpp"
 #include "mylo/capture.hpp"
 #include "mylo/shutter.hpp"
+#include "mylo/sound_theme.hpp"
 #include "mylo/shoot_date.hpp"
 #ifdef MYLO_SDL_AUDIO
 #define SDL_MAIN_HANDLED
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <chrono>
 #include <ctime>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <iostream>
@@ -60,6 +62,7 @@ std::vector<std::uint8_t> source_bytes(const std::string& path) {
 class HostBackend final:public UiBackend {
 #ifdef MYLO_SDL_AUDIO
     SDL_AudioDeviceID speaker_=0;
+    unsigned sound_id_=0;
 #endif
 public:
 #ifdef MYLO_SDL_AUDIO
@@ -86,7 +89,23 @@ public:
 #endif
         auto encoded=read_text(root_/"mylo-settings.txt");
         if(encoded.empty()) encoded=read_text(root_/"mylo-settings.bak");
+        if(const auto* path=std::getenv("MYLO_RECIPES")){
+            const auto data=read_text(fs::u8path(path));
+            RecipeBytes bytes{};
+            if(data.size()==bytes.size()){
+                std::copy(data.begin(),data.end(),bytes.begin());
+                decode_bank(bytes,recipe_bank());
+            }
+        }
         settings_=decode_settings(encoded);
+#ifdef MYLO_SDL_AUDIO
+        const char* sound_file=std::getenv("MYLO_SOUND");
+        const auto sound=read_text(fs::u8path(sound_file?sound_file:"MYLO.mya"));
+        ShutterTheme preset;
+        if(read_theme(sound.data(),sound.size(),preset)){
+            sound_id_=preset.id; settings_.volume=static_cast<std::uint8_t>(preset.volume);
+        }
+#endif
         if(settings_.date_stamp) {
             settings_.date_stamp=false; // preference cannot make an unset clock valid
             status_="Задайте дату для штампа";
@@ -119,7 +138,7 @@ public:
         settings_=candidate; status_="Настройки сохранены"; return true;
     }
     void capture() override {
-        if(!transfer_.camera_access()) {status_="Сначала завершите передачу";return;}
+        if(transfer_active()) {status_="Сначала завершите передачу";return;}
         controller_.press(); controller_.release();
         const auto exposure_date=effects(settings_).date;
         std::uint32_t captured=0;
@@ -136,10 +155,12 @@ public:
             case CommandKind::ShutterSound: {
 #ifdef MYLO_SDL_AUDIO
                 const int peak=shutter_peak(settings_.volume,settings_.muted);
-                if(speaker_&&peak){
-                    std::array<std::int16_t,shutter_frames> samples;
-                    for(unsigned n=0;n<samples.size();++n)samples[n]=shutter_sample(n,peak);
-                    SDL_QueueAudio(speaker_,samples.data(),sizeof samples);
+                const auto clip=shutter_clip(sound_id_);
+                if(speaker_&&peak&&clip.frames){
+                    std::vector<std::int16_t> samples(clip.frames);
+                    for(unsigned n=0;n<clip.frames;++n)samples[n]=clip.sample(n,peak);
+                    SDL_ClearQueuedAudio(speaker_);
+                    SDL_QueueAudio(speaker_,samples.data(),static_cast<Uint32>(samples.size()*sizeof(samples[0])));
                 }
 #endif
                 break;
@@ -160,19 +181,22 @@ public:
     }
     std::vector<UiPhoto> photos(std::uint32_t before,std::size_t limit) override {
         if(!transfer_.camera_access()) {status_="Передача активна";return {};}
-        const auto page=gallery_.page(before,std::min(limit,std::size_t{3}));
+        const auto page=gallery_.page(before,std::min(limit,std::size_t{7}));
         if(page.error!=GalleryError::None) status_="Каталог недоступен";
         std::vector<UiPhoto> result;
         for(const auto& photo:page.photos) result.push_back({photo.number,photo.path.stem().string()});
         return result;
     }
     UiFrame preview(std::uint32_t id,const Settings& settings) override {
+        return preview_rotated(id,settings,0);
+    }
+    UiFrame preview_rotated(std::uint32_t id,const Settings& settings,unsigned turns) override {
         if(!transfer_.camera_access()) return {};
         ImageResult result;
         if(id) {
             auto edit=effects(settings,id);
             if(!edit.date)edit.date_stamp=false;
-            result=gallery_.preview(id,edit,190);
+            result=gallery_.preview(id,edit,240,turns);
         }
         else {
             const auto source=decode_jpeg(source_);
@@ -183,28 +207,38 @@ public:
         return {std::move(result.image.pixels),result.image.width,result.image.height};
     }
     bool save_copy(std::uint32_t id,const Settings& settings) override {
-        if(!transfer_.camera_access()) {status_="Передача активна";return false;}
+        return save_copy_rotated(id,settings,0);
+    }
+    bool save_copy_rotated(std::uint32_t id,const Settings& settings,unsigned turns) override {
+        if(transfer_active()) {status_="Передача активна";return false;}
         if(!id)return false;
         auto edit=effects(settings,id);
         if(edit.date_stamp&&!edit.date){status_="Дата съёмки неизвестна";return false;}
-        const auto result=gallery_.save_derivative(id,edit);
+        const auto result=gallery_.save_derivative(id,edit,turns);
         status_=result?"Копия сохранена":"Не удалось сохранить копию";return static_cast<bool>(result);
     }
     bool remove_photo(std::uint32_t id) override {
-        if(!transfer_.camera_access()) {status_="Передача активна";return false;}
+        if(transfer_active()) {status_="Передача активна";return false;}
         const bool result=gallery_.erase(id,true)==GalleryError::None;
         if(result&&!persist_date(id,{})){status_="Снимок удалён. Ошибка удаления даты";return false;}
         status_=result?"Снимок удалён":"Не удалось удалить снимок";return result;
     }
+    bool pc_demo_=false;
+    bool start_pc() override {
+        if(transfer_active()||controller_.state()!=CaptureState::Preview)return false;
+        pc_demo_=true;status_="Симулятор ПК по USB\nВ приложении выберите деморежим.";
+        return true;
+    }
     bool start_transfer(bool usb) override {
+        if(pc_demo_)return false;
         if(usb) {status_="USB доступен на плате; на ПК используйте Wi-Fi";return false;}
         if(!transfer_.request(TransferMode::Wifi,controller_.state()!=CaptureState::Preview)) {
             status_="Камера занята";return false;
         }
         drive_transfer(); return transfer_.external_access();
     }
-    void stop_transfer() override {transfer_.stop();drive_transfer();}
-    bool transfer_active() const override {return !transfer_.camera_access();}
+    void stop_transfer() override {if(pc_demo_){pc_demo_=false;status_="Готово";return;}transfer_.stop();drive_transfer();}
+    bool transfer_active() const override {return pc_demo_||!transfer_.camera_access();}
     std::string transfer_url() const override {return transfer_.external_access()?server_.url():std::string{};}
     std::string status() override {return status_;}
     bool set_datetime(const std::string& text) override {

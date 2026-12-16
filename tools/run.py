@@ -9,9 +9,11 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCES = {
+    "splash": [],
     "capture": ["src/capture.cpp"],
     "storage": ["src/photo_store.cpp"],
     "filters": ["src/filters.cpp"],
+    "recipes": ["src/filters.cpp", "src/settings.cpp"],
     "settings": ["src/settings.cpp"],
     "transfer": ["src/transfer.cpp"],
     "power": ["src/power.cpp"],
@@ -22,6 +24,7 @@ SOURCES = {
     "boot_button": ["src/boot_button.cpp"],
     "usb_link": ["src/usb_link.cpp"],
     "diagnostic_buffer": [],
+    "direct_wire": [],
     "focus_gate": [],
     "display_orientation": [],
     "images": ["src/images.cpp", "src/filters.cpp"],
