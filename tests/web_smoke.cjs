@@ -16,7 +16,8 @@ async function run(){
  const file=await zip([['1.jpg',Uint8Array.of(1,2,3)]]).arrayBuffer();
  fs.writeFileSync(data+'/test.zip',Buffer.from(file));
  execFileSync('python',['-c','import zipfile,sys;assert zipfile.ZipFile(sys.argv[1]).read("1.jpg")==bytes([1,2,3])',data+'/test.zip']);
- const child=spawn('python',['desktop/app.py','--demo','--no-browser','--data',data,'--idle','45'],{windowsHide:true,stdio:['ignore','pipe','inherit']});
+  execFileSync('python',['-c','from PIL import Image;import sys;Image.new("RGB",(320,240),(120,160,200)).save(sys.argv[1],"JPEG")',data+'/fixture.jpg']);
+  const child=spawn('python',['desktop/app.py','--demo','--no-browser','--data',data,'--idle','45'],{windowsHide:true,stdio:['ignore','pipe','inherit']});
  let browser;
  try{
   const url=(await once(child.stdout,'data'))[0].toString().trim();
@@ -32,12 +33,12 @@ async function run(){
    const [d]=await Promise.all([page.waitForEvent('download'),click(s)]);
    await d.saveAs(data+'/'+name);
   };
-  await download('#batch','pics.zip');
-  await click('article button');await page.waitForSelector('#download:enabled');await fit();
-  assert(await page.isDisabled('#stamp'));await click('#left');await page.selectOption('#resolution','1');
+   await download('#batch','pics.zip');
+    await click('article button');await page.waitForSelector('#download:enabled');await fit();
+   assert(await page.isEnabled('#stamp'));await click('#left');await page.selectOption('#resolution','1');
   await page.selectOption('#recipe','2');
-  await download('#download','edit.jpg');
-  execFileSync('python',['-c','import sys,zipfile;from PIL import Image;im=Image.open(sys.argv[1]);im.load();assert im.width==480 and im.height<480;zf=zipfile.ZipFile(sys.argv[2]);assert len(zf.namelist())==4 and zf.testzip() is None',data+'/edit.jpg',data+'/pics.zip']);
+    await download('#download','edit.jpg');
+    execFileSync('python',['-c','import sys,zipfile;from PIL import Image;im=Image.open(sys.argv[1]);im.load();assert im.width==480 and im.height<480;zf=zipfile.ZipFile(sys.argv[2]);assert len(zf.namelist())==4 and zf.testzip() is None',data+'/edit.jpg',data+'/pics.zip']);
   page.once('dialog',d=>d.accept('Клюква'));
   await click('#store');await page.waitForSelector('#update');
   await page.locator('#warmth').fill('12');
@@ -55,9 +56,9 @@ async function run(){
   phone.on('pageerror',e=>errors.push(e.message));
   const model={version:1,mode:'wifi',sd:false,free:null,clock_valid:false,can_set_clock:true,photos:[],
    settings:{filter:0,shakal:0,brightness:80,volume:50,muted:false,date_stamp:false}};
-  let disconnected=false,clockSet=0,photoRequests=0;
+  let disconnected=false,clockSet=0,photoRequests=0,thumbRequests=0;
   // Optional read-only fixture stays in RAM, never copied to the build or downloaded.
-  const jpeg=process.env.MYLO_WEB_TEST_JPEG?fs.readFileSync(process.env.MYLO_WEB_TEST_JPEG):fs.readFileSync(data+'/edit.jpg');
+   const jpeg=process.env.MYLO_WEB_TEST_JPEG?fs.readFileSync(process.env.MYLO_WEB_TEST_JPEG):fs.readFileSync(data+'/fixture.jpg');
   await phone.route('**/*',async route=>{
    const req=route.request(),path=new URL(req.url()).pathname;
    const assets={'/test/':'index.html','/test/style.css':'style.css','/test/app.js':'app.js','/test/splash.js':'splash.js','/test/sounds.js':'sounds.js'};
@@ -67,9 +68,12 @@ async function run(){
     clockSet=req.postDataJSON().unix;model.clock_valid=true;
     return route.fulfill({json:{clock_valid:true}});
    }
+    if(path==='/test/api/edit/MYLO_000003'&&req.method()==='PUT')return route.fulfill({status:204});
+    if(path.startsWith('/test/api/thumb/'))thumbRequests++;
    if(path.startsWith('/test/api/photo/')||path.startsWith('/test/api/thumb/')){
     if(path.startsWith('/test/api/photo/'))photoRequests++;
-    return route.fulfill({body:jpeg,contentType:'image/jpeg'});
+    const bytes=Buffer.from(jpeg);if(path.startsWith('/test/api/thumb/'))bytes[bytes.length-2]^=1;
+    return route.fulfill({body:bytes,contentType:'image/jpeg'});
    }
    if(path==='/test/api/settings'&&req.method()==='PUT'){
     model.settings=req.postDataJSON();return route.fulfill({json:model.settings});
@@ -77,7 +81,9 @@ async function run(){
    return route.fulfill({status:404});
   });
   await phone.goto('http://mylo.invalid/test/');
-  await phone.waitForSelector('#settings');
+   await phone.waitForSelector('#gallery:not([hidden])');
+   assert(await phone.isHidden('#settings'));
+   await phone.click('nav [data-page=settings]');
   assert(await phone.isHidden('#close'));
   assert(await phone.isDisabled('[name=date_stamp]'));
   phone.once('dialog',d=>d.accept());await phone.click('#sync');
@@ -96,18 +102,39 @@ async function run(){
   await phone.click('nav [data-page=gallery]');
   await phone.waitForSelector('#empty');
   model.mode='usb';model.port='COM_TEST';model.truncated=true;model.sd=true;
-  model.photos=['MYLO_000003.JPG','MYLO_000003_EDIT_0001.JPG'].map(name=>({name,size:jpeg.length,date:'2026-12-14'}));
+   model.photos=['MYLO_000003.JPG','MYLO_000003_EDIT_0001.JPG','MYLO_000003_EDIT_0002.JPG'].map((name,i)=>({name,size:jpeg.length-i,date:'2026-12-14'}));
   disconnected=true;await phone.click('#reload');
   await phone.getByText('Порт недоступен').waitFor();
   assert(await phone.isDisabled('[name=filter]'));
   disconnected=false;await phone.click('#reload');
   await phone.getByText('USB · COM_TEST').waitFor();
-  await phone.waitForSelector('#partial');
-  await phone.selectOption('#show','edit');
-  assert.equal(await phone.locator('article').count(),1);
-  await phone.selectOption('#show','original');await phone.click('article button');
-  await phone.waitForSelector('#download:enabled');
-  assert.equal(photoRequests,1);assert(await phone.isEnabled('#stamp'));
+   await phone.waitForSelector('#partial');
+   await phone.selectOption('#show','edit');
+   assert.equal(await phone.locator('article').count(),1);
+   assert.equal(await phone.locator('article').filter({hasText:'MYLO_000003_EDIT_0002.JPG'}).count(),1);
+   await phone.locator('article').filter({hasText:'MYLO_000003_EDIT_0002.JPG'}).locator('input[type=checkbox]').check();
+   await phone.setViewportSize({width:1280,height:900});
+    await phone.evaluate(()=>{
+     navigator.canShare=({files})=>files.length===1&&files[0].type==='image/jpeg';
+     navigator.share=async({files})=>{window.shared=files.map(f=>[f.name,f.type])};
+    });
+     await phone.click('#share');await phone.waitForFunction(()=>window.shared?.length===1);
+     assert.deepEqual(await phone.evaluate(()=>window.shared),[['MYLO_000003.JPG','image/jpeg']]);
+     await phone.locator('article input[type=checkbox]').uncheck();
+     await phone.locator('article input[type=checkbox]').check();
+     await phone.evaluate(()=>{navigator.canShare=()=>false;navigator.share=undefined});
+   const [sharedDownload]=await Promise.all([phone.waitForEvent('download'),phone.click('#share')]);
+   assert.equal(sharedDownload.suggestedFilename(),'MYLO_000003.JPG');
+    await phone.locator('#show').selectOption('all');
+   await phone.waitForFunction(()=>[...document.querySelectorAll('#photos article img')].filter(i=>i.closest('article').querySelector('button span')?.textContent.includes('MYLO_000003')).every(i=>i.complete&&i.naturalWidth));
+   const tile=phone.locator('article').filter({hasText:'MYLO_000003_EDIT_0002.JPG'}),tileHandle=await tile.elementHandle();
+   const stableThumbRequests=thumbRequests;
+   await phone.click('#reload');await phone.waitForFunction(()=>!document.getElementById('reload').disabled);
+   assert.equal(await phone.locator('article').filter({hasText:'MYLO_000003_EDIT_0002.JPG'}).evaluate((el,old)=>el===old,tileHandle),true);
+   assert.equal(thumbRequests,stableThumbRequests);
+      await phone.locator('#show').selectOption('original');await phone.waitForFunction(()=>document.querySelectorAll('article').length===1);await phone.locator('article').filter({hasText:'Оригинал'}).first().locator('button').first().click();
+   await phone.waitForSelector('#download:enabled');
+    assert.equal(photoRequests,3);assert(await phone.isEnabled('#stamp'));
   await phone.click('[data-tool=imprint]');await phone.selectOption('#dateSource','manual');
   await phone.fill('#manualDay','2026-12-14');
   await phone.selectOption('#stampStyle',{label:'Классика'});
@@ -115,7 +142,7 @@ async function run(){
   await phone.click('#editor [data-page=gallery]');
   model.photos[0].size++;
   await phone.click('#reload');await phone.waitForSelector('#reload:enabled');
-  await phone.click('article button');
+    await phone.locator('article').filter({hasText:'Оригинал'}).first().locator('button').first().click();
   await phone.getByText(/Размер файла изменился/).waitFor();
   assert(await phone.isDisabled('#original'));assert(await phone.isDisabled('#download'));
   console.log('PASS local clock sync, USB disconnect and retry, original/copy selection, size mismatch, filter update');

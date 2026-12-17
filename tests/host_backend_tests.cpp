@@ -79,7 +79,7 @@ int main(){
         CHECK(backend->save_copy(number,settings));
         std::size_t jpeg_count=0;for(const auto& entry:fs::directory_iterator(card.root/"DCIM/100MYLO"))
             if(entry.path().extension()==".JPG") ++jpeg_count;
-        CHECK(jpeg_count==3); // original, automatic selected preset copy, explicit copy
+        CHECK(jpeg_count==2); // original plus the single current derivative
         CHECK(backend->remove_photo(number));CHECK(backend->photos(1000000,3).empty());
     });
     test("date_requires_explicit_valid_clock_and_is_not_faked_after_restart",[]{

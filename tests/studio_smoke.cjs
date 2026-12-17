@@ -70,25 +70,63 @@ async function run(){
   await page.getByText('Сохранено',{exact:true}).waitFor();await shot('settings');await click('#close');
   console.log('PASS demo USB recipe, filters, crop, RGB curves, batch JPEG, UI screenshots');
   const settings={filter:0,shakal:0,brightness:80,volume:50,muted:false,date_stamp:false};
-  const photos=Array.from({length:1024},(_,i)=>({name:'MYLO_'+String(i+1).padStart(6,'0')+'.JPG',size:fs.statSync(dir+'/'+(i%8+1)+'.jpg').size}));
-  await page.route('http://mylo.invalid/**',route=>{
+   const photos=Array.from({length:1024},(_,i)=>({name:'MYLO_'+String(i+1).padStart(6,'0')+'.JPG',size:fs.statSync(dir+'/'+(i%8+1)+'.jpg').size,oriented:true}));
+   let thumbRequests=0,extraPhotos=[];
+   await page.route('http://mylo.invalid/**',route=>{
    const path=new URL(route.request().url()).pathname.slice(1);
    if(['index.html','app.js','style.css','splash.js','sounds.js'].includes(path))return route.fulfill({path:'web/'+path});
-   if(path==='api/state')return route.fulfill({json:{version:1,mode:'wifi',photos,settings}});
+    if(path==='api/state')return route.fulfill({json:{version:1,mode:'wifi',demo:true,photos:[...photos,...extraPhotos],settings}});
+    if(path.startsWith('api/thumb/'))thumbRequests++;
    if(path.startsWith('api/thumb/')||path.startsWith('api/photo/')){
     const n=+path.match(/\d+/)[0];return route.fulfill({path:dir+'/'+((n-1)%8+1)+'.jpg'});
    }
    return route.fulfill({status:404});
   });
-  await page.goto('http://mylo.invalid/index.html');await wait('#settings');
-  assert.equal(await page.locator('#sort').inputValue(),'new');
-  await click('[data-page=gallery]');
-  assert.equal(await page.locator('article').count(),120);await click('#all');
-  assert.match(await page.innerText('#batch'),/1024/);await click('#all');
-  for(let i=1;i<=8;i++){
-   await page.locator('article button:first-child').nth(8-i).click();await wait('#download:enabled');
+   await page.goto('http://mylo.invalid/index.html');await wait('#gallery:not([hidden])');
+   assert.equal(await page.locator('#sort').inputValue(),'new');
+    assert.equal(await page.locator('article').count(),120);
+     await page.evaluate(()=>{navigator.canShare=({files})=>files.every(f=>f.type==='image/jpeg');navigator.share=async({files})=>{window.__shared=files.map(f=>[f.name,f.type])}});
+    for(let i=0;i<5;i++)await page.locator('article input[type=checkbox]').nth(i).check();
+    await click('#share');await page.waitForFunction(()=>window.__shared?.length===5);
+    assert.equal(await page.evaluate(()=>window.__shared.length),5);
+    assert(await page.evaluate(()=>window.__shared.every(f=>f[1]==='image/jpeg')));
+    await page.locator('article input[type=checkbox]').nth(1).uncheck();
+    await page.evaluate(()=>navigator.share=async()=>{throw new DOMException('dismissed','AbortError')});
+    await click('#share');
+    assert.equal(await page.locator('#notice').textContent(),'Фото переданы в меню «Поделиться»');
+    await page.locator('article input[type=checkbox]').nth(1).check();
+    await page.locator('article input[type=checkbox]').nth(5).check();
+    await click('#share');await page.waitForFunction(()=>document.getElementById('progress').hidden);
+    assert(await page.evaluate(()=>document.querySelector('#notice').textContent.includes('Архив готов')));
+    for(let i=0;i<5;i++)await page.locator('article input[type=checkbox]').nth(i).uncheck();
+   const firstTile=page.locator('article').first(),firstTileHandle=await firstTile.elementHandle();
+    await page.waitForFunction(()=>[...document.querySelectorAll('#photos article img')].some(i=>i.complete&&i.naturalWidth>0));
+   const thumbCount=thumbRequests;
+    await click('#reload');await page.waitForFunction(()=>!document.getElementById('reload').disabled);
+   assert.equal(await page.locator('article').first().evaluate((el,old)=>el===old,firstTileHandle),true);
+   assert.equal(thumbRequests,thumbCount);
+   extraPhotos=[
+    {name:'MYLO_999999.JPG',size:100,date:'2026-12-17'},
+    {name:'MYLO_999999_EDIT_0001.JPG',size:80,date:'2026-12-17'},
+    {name:'MYLO_999999_EDIT_0002.JPG',size:70,date:'2026-12-17'}
+   ];
+     await click('#reload');await page.waitForFunction(()=>document.getElementById('count').textContent.includes('1025'));
+   assert.equal(await page.locator('article').filter({hasText:'MYLO_999999_EDIT_0002.JPG'}).count(),1);
+    assert.equal(await page.locator('article').filter({hasText:'MYLO_000999_EDIT_0002.JPG'}).count(),0);
+       extraPhotos=[];await click('#reload');await page.waitForFunction(()=>document.getElementById('count').textContent.includes('1024'));
+       await page.locator('#sort').selectOption('source');
+      assert.equal(await page.locator('article').first().innerText().then(t=>t.includes('MYLO_000001.JPG')),true);
+      await click('#all');assert.match(await page.innerText('#batch'),/1024/);await click('#all');
+     await click('nav [data-page=gallery]');
+      await page.waitForFunction(()=>document.getElementById('gallery').hidden===false);
+     await page.waitForFunction(()=>document.querySelectorAll('#photos article').length===120);
+     await page.locator('#show').selectOption('all');
+     for(let i=1;i<=8;i++){
+     const target=page.locator('article button:first-child').filter({hasText:'MYLO_'+String(i).padStart(6,'0')+'.JPG'});
+     await target.click();await wait('#download:enabled');
    for(let j=0;j<4;j++)await click('#right');
-   await download('#download',dir+'/out'+i+'.jpg');await click('#editor [data-page=gallery]');
+    await download('#download',dir+'/out'+i+'.jpg');
+    await click('#editor [data-page=gallery]');await page.waitForFunction(()=>document.getElementById('gallery').hidden===false);
   }
   py('for n in range(1,9):\n im=ImageOps.exif_transpose(Image.open(p+str(n)+".jpg"));out=Image.open(p+"out"+str(n)+".jpg");assert out.size==im.size and out.getexif().get(274,1)==1,n\n assert max(ImageStat.Stat(ImageChops.difference(im,out)).mean)<4,n');
   console.log('PASS 1024 records, EXIF 1–8 all pixel comparisons after 4 rotations');

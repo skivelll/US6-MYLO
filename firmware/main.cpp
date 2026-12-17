@@ -559,10 +559,27 @@ public:
         auto filtered=apply_effects(image,effects);if(!filtered)return false;
         const int quality[]{90,60,30,10};auto encoded=encode_jpeg(filtered.image,quality[s.shakal],true);if(!encoded)return false;
         String base=photo_path(id);base.remove(base.length()-4);
-        for(int n=1;n<=9999;++n){char suffix[24];snprintf(suffix,sizeof(suffix),"_EDIT_%04d.JPG",n);String dest=base+suffix;
-            {BusLock lock;if(card.exists(dest)||card.exists(dest+".tmp"))continue;}
-            bool ok=save_bytes(dest,encoded.bytes.data(),encoded.bytes.size());message=ok?"Копия сохранена":"Ошибка записи";return ok;}
-        return false;
+        String dest=base+"_EDIT_0001.JPG",temporary=dest+".TMP",staged=base+"_EDIT_0000.JPG",backup=base+"_EDIT_9999.JPG";
+        BusLock lock;
+        if(card.exists(temporary)||card.exists(staged)||card.exists(backup)){message="Ошибка записи";return false;}
+        File output=card.open(temporary,FILE_WRITE);if(!output){message="Ошибка записи";return false;}
+        bool ok=output.write(encoded.bytes.data(),encoded.bytes.size())==encoded.bytes.size();output.flush();output.close();
+        if(!ok||!card.rename(temporary.c_str(),staged.c_str())){card.remove(temporary.c_str());card.remove(staged.c_str());message="Ошибка записи";return false;}
+        const bool had_current=card.exists(dest);
+        if(had_current&&!card.rename(dest.c_str(),backup.c_str())){card.remove(staged.c_str());message="Ошибка записи";return false;}
+        if(!card.rename(staged.c_str(),dest.c_str())){
+            if(had_current)card.rename(backup.c_str(),dest.c_str());
+            card.remove(staged.c_str());message="Ошибка записи";return false;
+        }
+        String expected=base+"_EDIT_0001.JPG";expected=expected.substring(expected.lastIndexOf('/')+1);
+        File dir=card.open("/DCIM/100MYLO");bool cleanup_ok=true;
+        if(dir&&dir.isDirectory())for(File file=dir.openNextFile();file;file=dir.openNextFile()){
+            String old=file.name();old=old.substring(old.lastIndexOf('/')+1);auto ref=parse_photo_filename(old.c_str());
+            if(ref&&ref->number==id&&ref->edit&&old!=expected){file.close();if(!card.remove((String("/DCIM/100MYLO/")+old).c_str()))cleanup_ok=false;}
+        }
+        if(!cleanup_ok){message="Копия сохранена; старые варианты остались";return true;}
+        if(had_current)card.remove(backup.c_str());
+        message="Копия сохранена";return true;
     }
     bool remove_photo(std::uint32_t id) override {
         if(!id || transfer_mode!=Transfer::None || !sd_ok)return false;

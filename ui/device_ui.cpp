@@ -350,11 +350,11 @@ void DeviceUi::build_photo() {
     text(std::to_string(selected_).c_str(),6,63,54);
     text("На весь",6,83,59);
     text("экран",6,99,59);
-    button("rotate","↻ Поворот 90°",5,112,230,event);
-    button("edit","Фильтр",5,166,110,event);
-    button("copy","Копия",125,166,110,event);
-    button("gallery","Назад",5,212,110,event);
-    button("delete","Удалить",125,212,110,event);
+    button("rotate","↻ 90°",5,112,74,event);
+    button("edit","Фильтр",87,112,70,event);
+    button("copy","Копия",163,112,72,event);
+    button("gallery","Назад",5,166,110,event);
+    button("delete","Удалить",125,166,110,event);
 }
 void DeviceUi::show(UiScreen screen) {
     if(!root_) return; screen_=screen; lv_obj_clean(root_); controls_.clear(); image_=nullptr; status_=nullptr; capture_visible_=false; lv_img_cache_invalidate_src(&image_descriptor_); frame_={};

@@ -202,6 +202,11 @@ static void gallery_ui_test(DeviceUi& ui,TestBackend& backend) {
     swipe(200,40);require(backend.last_view==1,"oldest boundary");
     swipe(40,200);swipe(40,200);require(backend.last_view==3,"swipe newer across pages");
     click(ui,"photo_area");require(ui.control("rotate")&&ui.control("sd_label"),"tap restores controls");
+    for(const char* id:{"rotate","edit","copy","gallery","delete"}){
+        lv_area_t area{};lv_obj_get_coords(ui.control(id),&area);
+        require(area.x1>=0&&area.y1>=0&&area.x2<240&&area.y2<240,"photo action stays within 240x240");
+    }
+    require(lv_obj_get_width(ui.control("rotate"))<100,"rotate is compact");
     const auto original_filter=backend.s.filter;
     click(ui,"edit");click(ui,"next_filter");click(ui,"filter_done");
     require(backend.last_filter==FilterId::WarmMemory&&backend.s.filter==original_filter,"local filter only");
@@ -212,7 +217,7 @@ static void gallery_ui_test(DeviceUi& ui,TestBackend& backend) {
     require(ui.control("copy"),"copy visible after rotate");
     click(ui,"copy");require(backend.copy_turns==1,"rotate saved copy");
     click(ui,"delete");screenshot("build/ui_camera_confirm.bmp");
-    pressed=true;pump(60);pressed=false;pump(60);
+    mouse_x=120;mouse_y=215;pressed=true;pump(60);pressed=false;pump(60);
     require(backend.deletes==0&&ui.screen()==UiScreen::Photo,"double tap cannot delete");
     click(ui,"gallery");require(ui.control("photo:3"),"return to selected page");
     backend.photo_count=1;backend.copies=0;ui.shutter();

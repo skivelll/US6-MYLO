@@ -152,6 +152,31 @@ static void serve_gallery(){
         if(!update_web_settings(root))web_error(400,"Проверьте настройки");
         cJSON_Delete(root);return;
     }
+    if(path.startsWith("api/edit/")&&server.method()==HTTP_PUT){
+        if(!server.hasArg("plain")){web_error(400,"JPEG не передан");return;}
+        String id=path.substring(9);if(id.length()!=11||!id.startsWith("MYLO_")){web_error(400,"Снимок недоступен");return;}
+        uint32_t number=0;for(int i=5;i<11;++i){if(id[i]<'0'||id[i]>'9'){web_error(400,"Снимок недоступен");return;}number=number*10+id[i]-'0';}
+        if(!number||!sd_ok||transfer_mode!=Transfer::Wifi){web_error(409,"Снимок недоступен");return;}
+        String original=photo_path(number),base=original;base.remove(base.length()-4);
+        String dest=base+"_EDIT_0001.JPG",temporary=dest+".TMP",staged=base+"_EDIT_0000.JPG",backup=base+"_EDIT_9999.JPG";
+        const auto length=server.arg("plain").length();
+        const String payload=server.arg("plain");
+        if(length<2||length>16*1024*1024||static_cast<uint8_t>(payload[0])!=0xff||static_cast<uint8_t>(payload[1])!=0xd8){web_error(400,"JPEG недействителен");return;}
+        BusLock lock;if(!card.exists(original)||card.exists(temporary)||card.exists(staged)||card.exists(backup)){web_error(409,"Не удалось заменить обработанное фото");return;}
+        File output=card.open(temporary,FILE_WRITE);if(!output){web_error(503,"Ошибка записи");return;}
+        bool ok=output.write(reinterpret_cast<const uint8_t*>(payload.c_str()),length)==length;output.flush();output.close();
+        if(!ok||!card.rename(temporary.c_str(),staged.c_str())){card.remove(temporary.c_str());web_error(503,"Ошибка записи");return;}
+        const bool had_current=card.exists(dest);
+        if(had_current&&!card.rename(dest.c_str(),backup.c_str())){card.remove(staged.c_str());web_error(503,"Ошибка замены");return;}
+        if(!card.rename(staged.c_str(),dest.c_str())){if(had_current)card.rename(backup.c_str(),dest.c_str());card.remove(staged.c_str());web_error(503,"Ошибка замены");return;}
+        String expected=dest.substring(dest.lastIndexOf('/')+1);File dir=card.open("/DCIM/100MYLO");
+        if(dir&&dir.isDirectory())for(File file=dir.openNextFile();file;file=dir.openNextFile()){
+            String old=file.name();old=old.substring(old.lastIndexOf('/')+1);auto ref=parse_photo_filename(old.c_str());
+            if(ref&&ref->number==number&&ref->edit&&old!=expected){file.close();card.remove((String("/DCIM/100MYLO/")+old).c_str());}
+        }
+        if(had_current)card.remove(backup.c_str());
+        server.send(204);return;
+    }
     if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
     if(path=="")server.send_P(200,"text/html; charset=utf-8",html_start,html_end-html_start);
     else if(path=="splash.js")server.send_P(200,"application/javascript",splash_start,splash_end-splash_start);

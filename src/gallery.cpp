@@ -110,25 +110,41 @@ GallerySave Gallery::save_derivative(std::uint32_t id,const Effects& effects,uns
     const auto directory=root_/"DCIM/100MYLO";
     auto processed=process_jpeg(read(directory/(name(id)+".JPG")),effects,640,turns);
     if(!processed) return {{},0,0,GalleryError::InvalidImage};
-    std::error_code ec; unsigned highest=0;
+    std::error_code ec; unsigned highest=0;std::vector<fs::path> old_derivatives;
     fs::directory_iterator it(directory,ec),end;
     if(ec) return {{},0,0,GalleryError::Unavailable};
     for(;it!=end;it.increment(ec)) {
         if(ec) return {{},0,0,GalleryError::Unavailable};
         auto filename=it->path().filename().string();
-        highest=std::max({highest,derivative_number(filename,name(id)),derivative_number(filename,name(id),true)});
+        const auto derivative=derivative_number(filename,name(id));
+        highest=std::max({highest,derivative,derivative_number(filename,name(id),true)});
+        if(derivative&&it->is_regular_file(ec)&&!ec)old_derivatives.push_back(it->path());
     }
     if(ec) return {{},0,0,GalleryError::Unavailable};
-    if(highest>=9999) return {{},0,0,GalleryError::Exhausted};
-    std::ostringstream filename; filename<<name(id)<<"_EDIT_"<<std::setw(4)<<std::setfill('0')<<highest+1<<".JPG";
-    const auto path=directory/filename.str(); auto temporary=path; temporary+=".tmp";
-    if(fs::exists(path,ec)||ec||fs::exists(temporary,ec)||ec) return {{},0,0,GalleryError::WriteFailed};
+    if(highest>=9999 && old_derivatives.empty()) return {{},0,0,GalleryError::Exhausted};
+    const auto path=directory/(name(id)+"_EDIT_0001.JPG");
+    auto temporary=path; temporary+=".TMP";
+    if(fs::exists(temporary,ec)||ec) return {{},0,0,GalleryError::WriteFailed};
     std::ofstream output(temporary,std::ios::binary);
     output.write(reinterpret_cast<const char*>(processed.bytes.data()),static_cast<std::streamsize>(processed.bytes.size()));
     output.close();
-    if(!output || fs::exists(path,ec)||ec) {fs::remove(temporary,ec);return {{},0,0,GalleryError::WriteFailed};}
-    fs::rename(temporary,path,ec);
-    if(ec) {fs::remove(temporary,ec);return {{},0,0,GalleryError::WriteFailed};}
+    if(!output) {fs::remove(temporary,ec);return {{},0,0,GalleryError::WriteFailed};}
+    const auto staged=directory/(name(id)+"_EDIT_0000.JPG");
+    if(fs::exists(staged,ec)||ec){fs::remove(temporary,ec);return {{},0,0,GalleryError::WriteFailed};}
+    fs::rename(temporary,staged,ec);
+    if(ec){fs::remove(temporary,ec);return {{},0,0,GalleryError::WriteFailed};}
+    const auto backup=directory/(name(id)+"_EDIT_9999.JPG");
+    const bool had_current=fs::exists(path,ec)&&!ec;
+    if(ec){fs::remove(staged,ec);return {{},0,0,GalleryError::WriteFailed};}
+    if(had_current){
+        if(fs::exists(backup,ec)||ec){fs::remove(staged,ec);return {{},0,0,GalleryError::WriteFailed};}
+        fs::rename(path,backup,ec);
+        if(ec){fs::remove(staged,ec);return {{},0,0,GalleryError::WriteFailed};}
+    }
+    fs::rename(staged,path,ec);
+    if(ec){if(had_current){std::error_code restore;fs::rename(backup,path,restore);}return {{},0,0,GalleryError::WriteFailed};}
+    for(const auto& old:old_derivatives)if(old!=path)fs::remove(old,ec);
+    if(had_current)fs::remove(backup,ec);
     return {path,processed.width,processed.height,GalleryError::None};
 }
 GalleryError Gallery::erase(std::uint32_t id,bool confirmed) {

@@ -53,9 +53,13 @@ int main(){
         auto original=PhotoStore(d.root).save_original(jpeg);CHECK(original);Gallery gallery(d.root);
         Effects effects;effects.filter=FilterId::Mono;auto first=gallery.save_derivative(1,effects);CHECK(first);
         CHECK(first.path.filename()=="MYLO_000001_EDIT_0001.JPG");CHECK(decode_jpeg(read_file(first.path)));
-        std::ofstream(first.path.parent_path()/"mylo_000001_edit_0002.jpg.tmp")<<"partial";
-        auto second=gallery.save_derivative(1,effects);CHECK(second);CHECK(second.path.filename()=="MYLO_000001_EDIT_0003.JPG");
-        CHECK(read_file(original.path)==jpeg);CHECK(gallery.page().photos.size()==1);});
+        std::ofstream(first.path.parent_path()/"mylo_000001_edit_0002.jpg")<<"legacy";
+        auto second=gallery.save_derivative(1,effects);CHECK(second);CHECK(second.path.filename()=="MYLO_000001_EDIT_0001.JPG");
+        CHECK(read_file(original.path)==jpeg);CHECK(gallery.page().photos.size()==1);
+        CHECK(fs::exists(second.path));
+        const auto third=gallery.save_derivative(1,Effects{});CHECK(third);CHECK(read_file(original.path)==jpeg);
+        unsigned edits=0;for(const auto& entry:fs::directory_iterator(first.path.parent_path()))if(entry.path().filename().string().find("MYLO_000001_EDIT_")==0&&entry.path().extension()==".JPG")++edits;
+        CHECK(edits==1);});
     test("deletion_requires_confirmation_and_keeps_other_ids_foreign_and_temporary",[]{Directory d;PhotoStore store(d.root);const auto jpeg=fixture();
         auto first=store.save_original(jpeg);auto second=store.save_original(jpeg);CHECK(first);CHECK(second);Gallery gallery(d.root);
         auto edited=gallery.save_derivative(1,Effects{});CHECK(edited);const auto dir=first.path.parent_path();

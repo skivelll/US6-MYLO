@@ -292,12 +292,18 @@ function init(){
    throw e;
   }finally{clearTimeout(timeout);cancel?.removeEventListener('abort',abort)}
  }
- async function original(f,cancel){
-  if(f.blob)return f.blob;
-  const blob=await api('photo/'+encodeURIComponent(f.name),'GET',null,{},cancel);
-  if(blob.size!==f.size)throw Error('Размер файла изменился. Обновите список фотографий.');
-  await captureDate(blob,f);
-  return blob;
+  async function original(f,cancel){
+   if(f.blob)return f.blob;
+   const source=f.original||f;
+   const blob=await fileBlob(source,cancel);
+   await captureDate(blob,source);
+   return blob;
+  }
+  async function fileBlob(f,cancel){
+   if(f.blob)return f.blob;
+   const blob=await api('photo/'+encodeURIComponent(f.name),'GET',null,{},cancel);
+   if(blob.size!==f.size)throw Error('Размер файла изменился. Обновите список фотографий.');
+   return blob;
  }
  function save(blob,name){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
@@ -351,28 +357,45 @@ function init(){
   }catch(e){error(e)}finally{form.querySelector('fieldset').disabled=!online;$('reload').disabled=false}
  };
 
- const starKey='mylo.stars.v1',key=f=>[f.blob?'local':'camera',f.name,f.size,f.blob?.lastModified,f.date].join('/');
+  const starKey='mylo.stars.v1',key=f=>[f.blob?'local':'camera',f.baseId||f.name,f.blob?.lastModified].join('/');
  let stars=new Set(),shown=120;
  try{stars=new Set(JSON.parse(localStorage.getItem(starKey)||'[]'))}catch{}
- const selected=()=>visible.filter(f=>chosen.has(f));
- function selection(){
-  const count=chosen.size;
-  $('all').textContent=count&&count===visible.length?'Снять выбор':'Выбрать все';
-  $('process').disabled=$('batch').disabled=!count;$('batch').textContent=count?'Скачать ZIP ('+count+')':'Скачать ZIP';
+   const selected=()=>visible.filter(f=>chosen.has(f));
+  function selection(){
+   const count=chosen.size;
+   $('all').textContent=count&&count===visible.length?'Снять выбор':'Выбрать все';
+    $('process').disabled=$('batch').disabled=$('share').disabled=!count;
+    $('share').hidden=false;$('batch').hidden=false;
+    $('share').textContent=count>5?'Выбрано '+count+' · ZIP':'Поделиться ('+count+')';
+    $('batch').textContent=count&&count<=5?'Скачать ZIP ('+count+')':count?'ZIP ('+count+')':'Скачать ZIP';
  }
  $('all').onclick=()=>{
   const mark=chosen.size!==visible.length;
   chosen.clear();if(mark)visible.forEach(f=>chosen.add(f));
   $('photos').querySelectorAll('input').forEach(input=>input.checked=mark);selection();
  };
- $('abort').onclick=()=>batchController?.abort();
- $('batch').onclick=()=>pack(selected());
+  $('abort').onclick=()=>batchController?.abort();
+  $('batch').onclick=()=>pack(selected());
+  $('share').onclick=async()=>{
+   const list=selected();if(!list.length)return;
+    if(list.length>5)return pack(list);
+   const files=[];
+   try{
+    batchController=new AbortController();$('share').disabled=true;
+    for(const f of list){
+     const blob=await fileBlob(f.original||f,batchController.signal);
+     files.push(new File([blob],f.original?.name||f.name,{type:blob.type==='image/jpeg'?'image/jpeg':blob.type}));
+    }
+    if(navigator.canShare?.({files})&&navigator.share){await navigator.share({files,title:'US6:MYLO'});message('Фото переданы в меню «Поделиться»')}
+    else for(const file of files)save(file,file.name);
+   }catch(e){if(e.name!=='AbortError')error(e)}finally{batchController=null;selection()}
+  };
  $('process').onclick=()=>open(selected()[0],clean(),selected());
  $('renderBatch').onclick=()=>pack(batchList,clone(opt));
  async function pack(list,recipe){
   const files=[],progress=$('progress'),bar=progress.querySelector('progress');
   batchController=new AbortController();
-  const signal=batchController.signal,offset=recipe?recipe.turn-initialTurn(image,photo):0;
+   const signal=batchController.signal,offset=recipe?recipe.turn-initialTurn(image,photo):0;
   document.querySelectorAll('header,section').forEach(el=>el.inert=true);
   message('');bar.max=list.length;bar.value=0;let bytes=0;
   try{
@@ -383,7 +406,7 @@ function init(){
    const names=new Set();
    for(const f of list){
     progress.querySelector('span').textContent=(recipe?'Обработка ':'Загрузка ')+(files.length+1)+' из '+list.length;
-    let blob=await original(f,signal);
+     let blob=await original(recipe?f:{...f,original:f.original||f},signal);
     if(recipe){
      const img=await decode(blob);
      recipe.turn=(initialTurn(img,f)+offset+4)%4;
@@ -440,9 +463,23 @@ function init(){
    nextThumb();
   },{rootMargin:'120px'});
   const mode=$('show').value,sort=$('sort').value;
-  const pics=visible=[...local,...(state?.photos||[])].filter(f=>mode==='all'||mode==='local'&&f.blob||mode==='star'&&stars.has(key(f))||(/_EDIT_/i.test(f.name)?'edit':'original')===mode);
-  pics.sort((a,b)=>sort==='size'?b.size-a.size:sort==='source'?a.name.localeCompare(b.name,'ru',{numeric:true}):
-   ((a.date||'').localeCompare(b.date||'')||a.name.localeCompare(b.name))*(sort==='new'?-1:1));
+   const all=[...local,...(state?.photos||[])],byBase=new Map();
+   for(const f of all){
+    if(f.blob){byBase.set('local/'+f.name,{current:f,original:f});continue}
+    const match=f.name.match(/^(MYLO_\d{6})(?:_EDIT_(\d{4}))?\.JPG$/i);if(!match)continue;
+    const id=match[1].toUpperCase(),group=byBase.get(id)||{original:null,current:null,edits:[]};
+    if(match[2])group.edits.push(f);else group.original=f;
+    byBase.set(id,group);
+   }
+   const grouped=[];
+   for(const [id,g] of byBase){
+    g.edits?.sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
+    const current=g.edits?.at(-1)||g.original;
+    if(current)grouped.push({...current,original:g.original||current,edited:current!==g.original,baseId:id,variants:g.edits||[]});
+   }
+    const pics=visible=grouped.filter(f=>mode==='all'||mode==='local'&&f.blob||mode==='star'&&stars.has(key(f))||mode==='edit'&&f.edited||mode==='original').map(f=>mode==='original'&&f.edited?{...f,...f.original,original:f.original,edited:false,currentEdit:f}:f);
+   pics.sort((a,b)=>sort==='size'?b.size-a.size:sort==='source'?a.name.localeCompare(b.name,'ru',{numeric:true}):
+    (((a.date||'').localeCompare(b.date||''))||a.name.localeCompare(b.name,'en',{numeric:true}))*(sort==='new'?-1:1));
   $('photos').replaceChildren();$('empty').hidden=!!pics.length;
   $('all').disabled=!pics.length;
   $('partial').hidden=!state?.truncated;
@@ -450,7 +487,7 @@ function init(){
   $('empty').textContent=state?.sd===false?'Карта памяти не установлена':mode==='edit'?'Копий пока нет':'Фотографий пока нет';
   $('count').textContent='Файлов · '+pics.length+(state?.free==null?'':' · Свободно '+(state.free/1e9).toFixed(1)+' ГБ');
   let group='';
-  pics.slice(0,shown).forEach((f,i)=>{
+   pics.slice(0,shown).forEach((f,i)=>{
    if(['new','old'].includes(sort)&&group!==(f.date||'Без даты')){
     const title=document.createElement('h3');title.textContent=group=f.date||'Без даты';$('photos').append(title);
    }
@@ -466,9 +503,9 @@ function init(){
    };
    box.type='checkbox';box.checked=chosen.has(f);box.setAttribute('aria-label','Выбрать '+f.name);
    box.onchange=()=>{if(box.checked)chosen.add(f);else chosen.delete(f);selection()};
-   label.textContent=f.name;
-   meta.textContent=[f.blob?'Локально':/_EDIT_/i.test(f.name)?'Копия':'Оригинал',f.date,Math.ceil(f.size/1000)+' КБ'].filter(Boolean).join(' · ');
-   label.append(meta);button.append(thumb,label);button.onclick=()=>open(f);item.append(button,box,star);$('photos').append(item);
+    label.textContent=f.name;
+    meta.textContent=[f.blob?'Локально':f.edited?'Обработано':'Оригинал',f.edited?'Исходник · '+(f.original?.name||f.name):'',f.date,Math.ceil(f.size/1000)+' КБ'].filter(Boolean).join(' · ');
+    label.append(meta);button.append(thumb,label);button.onclick=()=>open(f);item.append(button,box,star);$('photos').append(item);
    if(observer)observer.observe(img);else pending.add(img);
   });
   if(shown<pics.length){
@@ -484,12 +521,14 @@ function init(){
   try{
    const s=await api('state');
    if(s.version!==1||!Array.isArray(s.photos)||!s.settings||s.photos.some(f=>!/^MYLO_\d{6}(?:_EDIT_\d{4})?\.JPG$/i.test(f.name)||!Number.isSafeInteger(f.size)||f.size<0))throw Error('Формат данных не поддерживается');
-   if(quiet&&online&&JSON.stringify(state.photos)===JSON.stringify(s.photos))return;
+    const photoIdentity=photos=>JSON.stringify(photos.map(f=>[f.name,f.size]));
+    const wasOnline=online,photosUnchanged=wasOnline&&state&&photoIdentity(state.photos)===photoIdentity(s.photos);
+    if(photosUnchanged&&!quiet){state=s;connection(true);config();if(current==='library')library();return}
    state=s;connection(true);
    $('spec').textContent=['Файлов · '+s.photos.length,s.free!=null?'Свободно · '+(s.free/1e9).toFixed(2)+' ГБ':null,s.recipes?'Свои фильтры · '+s.recipes.filter(Boolean).length+' / 4':'',s.clock_valid?'Часы настроены':'Часы не настроены'].filter(Boolean).join('\n');
    $('close').hidden=state.mode==='wifi';
-   if(!request&&!quiet&&!image&&current==='gallery')page(state.mode==='wifi'?'settings':'gallery');
-   request=true;gallery();config();if(current==='library')library();if(!quiet)message('');
+     if(!request&&!quiet&&!image&&current==='gallery')page('gallery');
+    request=true;if(!photosUnchanged)gallery();config();if(current==='library')library();if(!quiet)message('');
   }catch(e){connection(false);if(!quiet)error(e)}finally{$('reload').disabled=false}
  }
  $('refresh').onclick=$('reload').onclick=()=>reload();
@@ -688,7 +727,7 @@ function init(){
  function use(f){opt.filter=tune(f);opt.name=f.name;record()}
  $('undo').onclick=()=>{if(position>0){position--;restore()}};
  $('redo').onclick=()=>{if(position<history.length-1){position++;restore()}};
- $('reset').onclick=()=>{opt=defaults(clean());opt.stamp=false;record();fit()};
+  $('reset').onclick=()=>{if(photo?.original){photo={...photo,...photo.original,edited:false};$('filename').textContent=photo.name;sourceBlob=null;}opt=defaults(clean());opt.stamp=false;record();fit()};
  $('recipe').onchange=e=>use(items[+e.target.value]);
  $('compare').onclick=()=>{$('splitBox').hidden=!$('splitBox').hidden;$('compare').setAttribute('aria-pressed',!$('splitBox').hidden);preview()};
  $('split').oninput=()=>preview();
@@ -788,11 +827,19 @@ function init(){
    return blob;
   }finally{c.width=c.height=1}
  }
- $('original').onclick=()=>{if(sourceBlob&&photo)save(sourceBlob,photo.name)};
- $('download').onclick=async()=>{
-  const f=photo;
-  $('download').disabled=true;$('download').textContent='Сохраняем…';
-  try{save(await jpeg(image,opt,f),editName(f))}
+  $('original').onclick=async()=>{if(!photo)return;try{save(sourceBlob||await original(photo),photo.original?.name||photo.name)}catch(e){error(e)}};
+  $('download').onclick=async()=>{
+   const f=photo;
+   $('download').disabled=true;$('download').textContent='Сохраняем…';
+    try{
+     const result=await jpeg(image,opt,f);
+    if(f?.baseId&&!f.blob&&current==='editor'&&state?.mode==='wifi'&&state?.demo!==true&&!standalone&&!desktop){
+     const response=await fetch('api/edit/'+encodeURIComponent(f.baseId),{method:'PUT',cache:'no-store',headers:{'Content-Type':'image/jpeg'},body:result});
+     if(!response.ok)throw Error('Изменение скачано, но не записано на камеру');
+      message('Изменение сохранено на камере');
+     }
+     save(result,editName(f));
+   }
   catch(e){error(e)}finally{$('download').disabled=!image;$('download').textContent='Скачать копию ↓'}
  };
  function palette(){
@@ -813,13 +860,13 @@ function init(){
   $('batchNote').textContent='Выбрано · '+batch.length+'. Общие настройки применятся к каждому кадру в ZIP.';
   $('filename').textContent=f?.name||'Палитра';$('loading').textContent='Открываем…';
   $('preview').width=1;$('preview').height=1;$('download').disabled=true;
-  $('original').hidden=$('download').hidden=!f;
+   $('original').hidden=false;$('download').hidden=!f;
   $('original').disabled=true;
   if(!$('splitBox').hidden)$('compare').click();
   fit();opt=defaults(item);history=[];position=-1;record();page('editor');message('');
   $('editor').querySelector('.panel').inert=true;
   try{
-   const blob=f?await original(f):null,img=f?await decode(blob):palette();
+    const blob=f?await fileBlob(f):null,img=f?await decode(blob):palette();
    if(id!==seq)return;
    image=img;sourceBlob=blob;$('original').disabled=$('download').disabled=!f;
    $('loading').textContent='';opt=defaults(item);history=[];position=-1;record();

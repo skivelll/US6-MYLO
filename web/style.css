@@ -18,7 +18,7 @@ button,.btn,select{border:1px solid var(--edge);background:transparent;color:var
 button:not(:disabled):hover,.btn:hover{border-color:var(--ink);background:var(--light);color:var(--ink)}
 button:disabled{opacity:.47;cursor:default}
 .hot{background:var(--pink);color:white;border-color:var(--pink)}[aria-pressed=true]{background:var(--ink);color:white}
-#photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(42%,246px),1fr));gap:18px}
+ #photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(42%,246px),1fr));gap:18px}
 article{position:relative;min-width:0}article button:first-child{display:block;overflow:hidden;text-align:left;border-radius:10px;padding:0;width:100%;background:white;font:13px monospace}
 article img{display:block;background:#f3e8dd;aspect-ratio:4/3;object-fit:cover;width:100%}
 .thumb{display:grid;place-items:center;aspect-ratio:4/3;overflow:hidden;background:#f3e8dd;position:relative}
