@@ -56,7 +56,7 @@ async function run(){
   phone.on('pageerror',e=>errors.push(e.message));
   const model={version:1,mode:'wifi',sd:false,free:null,clock_valid:false,can_set_clock:true,photos:[],
    settings:{filter:0,shakal:0,brightness:80,volume:50,muted:false,date_stamp:false}};
-  let disconnected=false,clockSet=0,photoRequests=0,thumbRequests=0;
+  let disconnected=false,clockSet=0,photoRequests=0,thumbRequests=0,editedJpeg;
   // Optional read-only fixture stays in RAM, never copied to the build or downloaded.
    const jpeg=process.env.MYLO_WEB_TEST_JPEG?fs.readFileSync(process.env.MYLO_WEB_TEST_JPEG):fs.readFileSync(data+'/fixture.jpg');
   await phone.route('**/*',async route=>{
@@ -68,11 +68,19 @@ async function run(){
     clockSet=req.postDataJSON().unix;model.clock_valid=true;
     return route.fulfill({json:{clock_valid:true}});
    }
-    if(path==='/test/api/edit/MYLO_000003'&&req.method()==='PUT')return route.fulfill({status:204});
+     if(path==='/test/api/edit/MYLO_000003'&&req.method()==='PUT'){
+      const body=req.postData();
+      if(!/^[A-Za-z0-9+/]+={0,2}$/.test(body))return route.fulfill({status:400});
+      editedJpeg=Buffer.from(body,'base64');
+      const replacement={...model.photos[0],name:'MYLO_000003_EDIT_0001.JPG',size:editedJpeg.length};
+      model.photos=[model.photos[0],replacement];
+      return route.fulfill({status:204});
+     }
     if(path.startsWith('/test/api/thumb/'))thumbRequests++;
    if(path.startsWith('/test/api/photo/')||path.startsWith('/test/api/thumb/')){
     if(path.startsWith('/test/api/photo/'))photoRequests++;
-    const bytes=Buffer.from(jpeg);if(path.startsWith('/test/api/thumb/'))bytes[bytes.length-2]^=1;
+     const bytes=Buffer.from(path.endsWith('_EDIT_0001.JPG')&&editedJpeg?editedJpeg:jpeg);
+     if(path.startsWith('/test/api/thumb/'))bytes[bytes.length-2]^=1;
     return route.fulfill({body:bytes,contentType:'image/jpeg'});
    }
    if(path==='/test/api/settings'&&req.method()==='PUT'){
@@ -146,8 +154,39 @@ async function run(){
   await phone.getByText(/Размер файла изменился/).waitFor();
   assert(await phone.isDisabled('#original'));assert(await phone.isDisabled('#download'));
   console.log('PASS local clock sync, USB disconnect and retry, original/copy selection, size mismatch, filter update');
-  await phone.close();
-  console.log('PASS simulated Wi-Fi path, no SD, clock invalid, settings read-back and stale edit');
+   model.mode='wifi';model.sd=true;model.truncated=false;model.photos[0].size=jpeg.length;
+   await phone.click('#reload');await phone.getByText('Wi-Fi',{exact:true}).waitFor();
+   await phone.click('#editor [data-page=gallery]');
+   await phone.locator('#show').selectOption('original');
+   await phone.locator('article').filter({hasText:'Оригинал'}).first().locator('button').first().click();
+   await phone.waitForSelector('#download:enabled');
+   const preview=()=>phone.locator('#preview').evaluate(canvas=>canvas.toDataURL());
+   const originalPreview=await preview();
+   await phone.click('#right');
+   await phone.selectOption('#recipe','2');
+   const saveEdit=async()=>{
+    const [download]=await Promise.all([phone.waitForEvent('download'),phone.click('#download')]);
+    assert.deepEqual(editedJpeg,fs.readFileSync(await download.path()),'camera receives the complete exported JPEG');
+   };
+   await saveEdit();const firstEdit=editedJpeg;
+   await phone.click('#editor [data-page=gallery]');
+   await phone.selectOption('#show','all');await phone.click('#reload');
+   const card=phone.locator('article');
+   await card.filter({hasText:'MYLO_000003_EDIT_0001.JPG'}).locator('button').first().click();
+   await phone.waitForSelector('#download:enabled');
+   const [source]=await Promise.all([phone.waitForEvent('download'),phone.click('#original')]);
+   assert.deepEqual(fs.readFileSync(await source.path()),jpeg,'the original download contains source bytes');
+   assert.notEqual(await preview(),originalPreview);
+   await phone.click('#reset');
+   await phone.waitForSelector('#download:enabled');
+   assert.equal(await preview(),originalPreview,'reset uses the original pixels');
+   await phone.selectOption('#recipe','3');await saveEdit();
+   assert.notDeepEqual(editedJpeg,firstEdit);
+   await phone.click('#editor [data-page=gallery]');await phone.click('#reload');
+   assert.equal(await card.count(),1);
+   assert.equal(await card.filter({hasText:'MYLO_000003_EDIT_0001.JPG'}).count(),1);
+   console.log('PASS simulated Wi-Fi path, clock/settings read-back, edit save and reset');
+   await phone.close();
   await click('#close');await page.getByText(/Сеанс завершён/).waitFor();
   assert.deepEqual(errors,[]);console.log('PASS browser demo, ZIP, rotation, resize, filter persistence, settings, close, mobile + desktop');
  }finally{if(browser)await browser.close();if(child.exitCode===null)child.kill()}

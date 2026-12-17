@@ -159,12 +159,19 @@ static void serve_gallery(){
         if(!number||!sd_ok||transfer_mode!=Transfer::Wifi){web_error(409,"Снимок недоступен");return;}
         String original=photo_path(number),base=original;base.remove(base.length()-4);
         String dest=base+"_EDIT_0001.JPG",temporary=dest+".TMP",staged=base+"_EDIT_0000.JPG",backup=base+"_EDIT_9999.JPG";
-        const auto length=server.arg("plain").length();
-        const String payload=server.arg("plain");
-        if(length<2||length>16*1024*1024||static_cast<uint8_t>(payload[0])!=0xff||static_cast<uint8_t>(payload[1])!=0xd8){web_error(400,"JPEG недействителен");return;}
+         const String encoded=server.arg("plain");
+         constexpr size_t max_jpeg=16*1024*1024;
+         if(encoded.length()>4*((max_jpeg+2)/3)){web_error(413,"Слишком большой JPEG");return;}
+         const auto* text=reinterpret_cast<const uint8_t*>(encoded.c_str());
+         size_t length=0;
+         if(mbedtls_base64_decode(nullptr,0,&length,text,encoded.length())!=MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL||length<4||length>max_jpeg){web_error(400,"JPEG недействителен");return;}
+         std::unique_ptr<uint8_t,decltype(&free)> payload(static_cast<uint8_t*>(ps_malloc(length)),free);
+         if(!payload){web_error(503,"Недостаточно памяти");return;}
+         if(mbedtls_base64_decode(payload.get(),length,&length,text,encoded.length())!=0||
+             payload.get()[0]!=0xff||payload.get()[1]!=0xd8||payload.get()[length-2]!=0xff||payload.get()[length-1]!=0xd9){web_error(400,"JPEG недействителен");return;}
         BusLock lock;if(!card.exists(original)||card.exists(temporary)||card.exists(staged)||card.exists(backup)){web_error(409,"Не удалось заменить обработанное фото");return;}
         File output=card.open(temporary,FILE_WRITE);if(!output){web_error(503,"Ошибка записи");return;}
-        bool ok=output.write(reinterpret_cast<const uint8_t*>(payload.c_str()),length)==length;output.flush();output.close();
+         bool ok=output.write(payload.get(),length)==length;output.flush();output.close();
         if(!ok||!card.rename(temporary.c_str(),staged.c_str())){card.remove(temporary.c_str());web_error(503,"Ошибка записи");return;}
         const bool had_current=card.exists(dest);
         if(had_current&&!card.rename(dest.c_str(),backup.c_str())){card.remove(staged.c_str());web_error(503,"Ошибка замены");return;}

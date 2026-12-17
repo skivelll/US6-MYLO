@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 namespace mylo {
-enum class UiScreen { Viewfinder, Gallery, Photo, Filters, Settings, Transfer, DirectCard, DeleteConfirm, Clock, Power, Charge, UndatedCopy };
+enum class UiScreen { Viewfinder, Gallery, Photo, Filters, Settings, Transfer, DirectCard, DeleteConfirm, Clock, Power, Charge };
 class DeviceUi {
 public:
     explicit DeviceUi(UiBackend& backend) : backend_(backend) {}
@@ -21,8 +21,7 @@ public:
     lv_obj_t* control(const char* id) const;
 private:
     UiBackend& backend_;
-    Settings settings_{}, gallery_edit_{};
-    FilterId previous_filter_=FilterId::Clean;
+    Settings settings_{};
     UiScreen screen_ = UiScreen::Viewfinder;
     lv_obj_t* root_ = nullptr;
     lv_obj_t* status_ = nullptr;
@@ -55,7 +54,6 @@ private:
     std::array<lv_img_dsc_t,page_size> descriptors_{};
     std::vector<std::uint32_t> newer_pages_;
     bool has_older_=false, fullscreen_=false;
-    unsigned turns_=0;
     std::size_t tile_cursor_=0;
     lv_point_t touch_start_{};
     void read_page();

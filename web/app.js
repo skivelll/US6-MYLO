@@ -538,7 +538,7 @@ function init(){
  };
  // Browser Image.decode consumes EXIF orientation exactly once. Only raw MYLO
  // sensor images without an orientation hint need the board's quarter turn.
- const initialTurn=(img,f)=>img.width>img.height&&f&&!f.blob&&!f.oriented?3:0;
+  const initialTurn=(img,f)=>img.width>img.height&&f&&!f.blob&&!f.oriented&&!/_EDIT_\d{4}\.JPG$/i.test(f.name)?3:0;
  async function decode(blob){
   const url=URL.createObjectURL(blob);
   try{
@@ -727,7 +727,20 @@ function init(){
  function use(f){opt.filter=tune(f);opt.name=f.name;record()}
  $('undo').onclick=()=>{if(position>0){position--;restore()}};
  $('redo').onclick=()=>{if(position<history.length-1){position++;restore()}};
-  $('reset').onclick=()=>{if(photo?.original){photo={...photo,...photo.original,edited:false};$('filename').textContent=photo.name;sourceBlob=null;}opt=defaults(clean());opt.stamp=false;record();fit()};
+   $('reset').onclick=async()=>{
+    if(photo?.edited&&photo.original.name!==photo.name){
+     const id=++seq,source={...photo,...photo.original,edited:false};
+     $('reset').disabled=$('download').disabled=true;
+     try{
+      const blob=await original(source),img=await decode(blob);
+      if(id!==seq)return;
+      photo=source;image=img;sourceBlob=blob;$('filename').textContent=photo.name;
+      history=[];position=-1;
+     }catch(e){if(id===seq)error(e);return}
+     finally{if(id===seq)$('reset').disabled=$('download').disabled=false}
+    }
+    opt=defaults(clean());opt.stamp=false;record();fit();
+   };
  $('recipe').onchange=e=>use(items[+e.target.value]);
  $('compare').onclick=()=>{$('splitBox').hidden=!$('splitBox').hidden;$('compare').setAttribute('aria-pressed',!$('splitBox').hidden);preview()};
  $('split').oninput=()=>preview();
@@ -827,15 +840,25 @@ function init(){
    return blob;
   }finally{c.width=c.height=1}
  }
-  $('original').onclick=async()=>{if(!photo)return;try{save(sourceBlob||await original(photo),photo.original?.name||photo.name)}catch(e){error(e)}};
+   $('original').onclick=async()=>{
+    const f=photo;if(!f)return;
+    try{save((!f.edited&&sourceBlob)||await original(f),f.original?.name||f.name)}catch(e){error(e)}
+   };
   $('download').onclick=async()=>{
    const f=photo;
    $('download').disabled=true;$('download').textContent='Сохраняем…';
     try{
      const result=await jpeg(image,opt,f);
     if(f?.baseId&&!f.blob&&current==='editor'&&state?.mode==='wifi'&&state?.demo!==true&&!standalone&&!desktop){
-     const response=await fetch('api/edit/'+encodeURIComponent(f.baseId),{method:'PUT',cache:'no-store',headers:{'Content-Type':'image/jpeg'},body:result});
-     if(!response.ok)throw Error('Изменение скачано, но не записано на камеру');
+      // Arduino WebServer stores the request body in a null-terminated String.
+      const encoded=await new Promise((resolve,reject)=>{
+       const reader=new FileReader();
+       reader.onload=()=>resolve(reader.result.split(',')[1]);
+       reader.onerror=()=>reject(reader.error);
+       reader.readAsDataURL(result);
+      });
+      const response=await fetch('api/edit/'+encodeURIComponent(f.baseId),{method:'PUT',cache:'no-store',headers:{'Content-Type':'text/plain'},body:encoded});
+      if(!response.ok)throw Error('Не удалось записать копию на камеру');
       message('Изменение сохранено на камере');
      }
      save(result,editName(f));
@@ -859,7 +882,7 @@ function init(){
   $('renderBatch').hidden=$('batchNote').hidden=!batch.length;
   $('batchNote').textContent='Выбрано · '+batch.length+'. Общие настройки применятся к каждому кадру в ZIP.';
   $('filename').textContent=f?.name||'Палитра';$('loading').textContent='Открываем…';
-  $('preview').width=1;$('preview').height=1;$('download').disabled=true;
+   $('preview').width=1;$('preview').height=1;$('download').disabled=$('reset').disabled=true;
    $('original').hidden=false;$('download').hidden=!f;
   $('original').disabled=true;
   if(!$('splitBox').hidden)$('compare').click();
@@ -868,7 +891,7 @@ function init(){
   try{
     const blob=f?await fileBlob(f):null,img=f?await decode(blob):palette();
    if(id!==seq)return;
-   image=img;sourceBlob=blob;$('original').disabled=$('download').disabled=!f;
+    image=img;sourceBlob=blob;$('original').disabled=$('download').disabled=!f;$('reset').disabled=false;
    $('loading').textContent='';opt=defaults(item);history=[];position=-1;record();
    if(current==='library')library();
   }catch(e){if(id===seq){$('loading').textContent='Фото недоступно';error(e)}}

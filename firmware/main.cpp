@@ -11,6 +11,7 @@
 #include <USBMSC.h>
 #include <tusb.h>
 #include <mbedtls/sha256.h>
+#include <mbedtls/base64.h>
 #include "direct_wire.hpp"
 #include <WiFi.h>
 #include <WebServer.h>
