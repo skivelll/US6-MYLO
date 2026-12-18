@@ -28,19 +28,24 @@ static const char* update_recipe(const cJSON* root){
     ++web_revision;
     return nullptr;
 }
-static String settings_json() {
+static String settings_json(bool legacy=false) {
     const auto s=backend.settings();
-    char data[160];
-    snprintf(data,sizeof data,R"({"brightness":%u,"volume":%u,"filter":%u,"shakal":%u,"muted":%s,"date_stamp":%s})",
+    char data[208];
+    const auto length=snprintf(data,sizeof data,R"({"brightness":%u,"volume":%u,"filter":%u,"shakal":%u,"muted":%s,"date_stamp":%s)",
         unsigned(s.brightness),unsigned(s.volume),unsigned(s.filter),unsigned(s.shakal),
         s.muted?"true":"false",s.date_stamp?"true":"false");
+    if(legacy){data[length]='}';data[length+1]='\0';}
+    else snprintf(data+length,sizeof data-length,R"(,"shutter_sound":%u,"charge_sound":%u})",
+        unsigned(s.shutter_sound),unsigned(s.charge_sound));
     return String(data);
 }
 static void web_error(int code,const char* why){
     server.send(code,"application/json",String("{\"error\":\"")+why+"\"}");
 }
 static bool parse_pc_settings(const cJSON* root,Settings& next){
-    if(!cJSON_IsObject(root)||cJSON_GetArraySize(root)!=6)return false;
+    if(!cJSON_IsObject(root))return false;
+    const bool legacy=cJSON_GetArraySize(root)==6;
+    if(!legacy&&cJSON_GetArraySize(root)!=8)return false;
     auto number=[&](const char* key,int minimum,int maximum){
         auto* item=cJSON_GetObjectItemCaseSensitive(root,key);
         return cJSON_IsNumber(item)&&item->valueint==item->valuedouble&&
@@ -49,9 +54,13 @@ static bool parse_pc_settings(const cJSON* root,Settings& next){
     int filter=number("filter",0,9),shakal=number("shakal",0,3);
     if(!filter_name(static_cast<FilterId>(filter)))return false;
     int brightness=number("brightness",10,100),volume=number("volume",0,100);
+    int shutter_sound=number("shutter_sound",0,7),charge_sound=number("charge_sound",0,7);
     auto* mute=cJSON_GetObjectItemCaseSensitive(root,"muted");
     auto* date=cJSON_GetObjectItemCaseSensitive(root,"date_stamp");
     if(filter<0||shakal<0||brightness<0||volume<0||!cJSON_IsBool(mute)||!cJSON_IsBool(date))return false;
+    if(!legacy&&(shutter_sound<0||charge_sound<0))return false;
+    next=backend.settings();
+    if(!legacy){next.shutter_sound=shutter_sound;next.charge_sound=charge_sound;}
     next.filter=static_cast<FilterId>(filter);next.shakal=shakal;
     next.brightness=brightness;next.volume=volume;
     next.muted=cJSON_IsTrue(mute);next.date_stamp=cJSON_IsTrue(date);

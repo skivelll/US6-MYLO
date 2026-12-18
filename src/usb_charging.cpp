@@ -4,6 +4,7 @@ namespace mylo {
 void UsbCharging::begin(std::uint32_t now) {
     state_=UsbChargeState::Waiting;latched_=usb_candidate_=absence_candidate_=diagnostic_=false;
     work_depth_=0;work_resume_=false;budget_running_=false;
+    last_completion_automatic_=false;absence_confirmed_=false;session_=0;
     control_.begin(now);
 }
 void UsbCharging::tick(std::uint32_t now) {
@@ -15,13 +16,19 @@ void UsbCharging::tick(std::uint32_t now) {
         usb_candidate_=false;
         if(!absence_candidate_) {absence_candidate_=true;absence_since_=now;}
         if(std::uint32_t(now-absence_since_)>=300) {
+            if(!absence_confirmed_) {++session_;absence_confirmed_=true;}
             latched_=false;diagnostic_=false;state_=UsbChargeState::Waiting;
+            last_completion_automatic_=false;
             if(work_depth_)work_resume_=false;
             budget_running_=false;
         }
-    } else absence_candidate_=false;
+    } else {
+        absence_candidate_=false;
+        if(s.available&&s.adc_valid&&s.source==PowerSource::Usb)absence_confirmed_=false;
+    }
     if(was_active&&!control_.charging_active()) {
-        diagnostic_=false;latched_=true;
+        latched_=true;last_completion_automatic_=!diagnostic_;
+        diagnostic_=false;
         switch(s.charge_test_result) {
             case ChargeTestResult::Completed:state_=UsbChargeState::Complete;break;
             case ChargeTestResult::Expired:state_=UsbChargeState::TimedOut;break;
@@ -119,6 +126,11 @@ void UsbCharging::end_work(std::uint32_t now) {
     }
 }
 PowerStatus UsbCharging::status(std::uint32_t now) const {
-    auto s=control_.status(now);s.automatic_charge_enabled=!diagnostic_;s.usb_charge_state=state_;return s;
+    auto s=control_.status(now);
+    s.automatic_charge_enabled=!diagnostic_;
+    s.usb_charge_automatic=state_==UsbChargeState::Complete?
+        last_completion_automatic_:!diagnostic_;
+    s.usb_charge_session=session_;
+    s.usb_charge_state=state_;return s;
 }
 }

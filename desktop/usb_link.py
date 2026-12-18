@@ -47,6 +47,7 @@ class UsbLink:
         self.sequence = 0
         self.slots = [None] * SLOTS
         self.lock = threading.Lock()
+        self.legacy_sounds = False
 
     def _request(self, op, **params):
         payload = json.dumps(dict(op=op, **params), ensure_ascii=False, separators=(",", ":")).encode()
@@ -78,12 +79,18 @@ class UsbLink:
             offset = 0
             for _ in range(512):
                 page = self._request("state", offset=offset)
+                legacy_keys = {"filter", "brightness", "volume", "muted", "date_stamp", "shakal"}
+                legacy_sounds = isinstance(page.get("settings"), dict) and page["settings"].keys() == legacy_keys
+                if legacy_sounds:
+                    page["settings"] = dict(page["settings"], shutter_sound=0, charge_sound=2)
                 slots = validate_bank(page.get("recipes", [None] * SLOTS))
                 with_bank(page["settings"], slots)
                 if type(page["revision"]) is not int or not 0 <= page["revision"] <= 0xffffffff:
                     raise ValueError("Неверная ревизия")
                 if offset == 0:
                     result = page
+                    self.legacy_sounds = legacy_sounds
+                    result["legacy_sounds"] = legacy_sounds
                 elif page["revision"] != result["revision"] or page.get("recipes") != result.get("recipes"):
                     raise Conflict("Камера изменила настройки. Обновите список.")
                 for file in page["photos"]:
@@ -111,7 +118,14 @@ class UsbLink:
     def settings(self, values, revision=None):
         with self.lock:
             clean = with_bank(values, self.slots)
-            return with_bank(self._request("settings", settings=clean, revision=revision)["settings"], self.slots)
+            if self.legacy_sounds:
+                if clean["shutter_sound"] != 0 or clean["charge_sound"] != 2:
+                    raise CameraError("Обновите прошивку камеры для выбора звуков")
+                clean = {key: value for key, value in clean.items() if key not in ("shutter_sound", "charge_sound")}
+            saved = self._request("settings", settings=clean, revision=revision)["settings"]
+            if self.legacy_sounds:
+                saved = dict(saved, shutter_sound=0, charge_sound=2)
+            return with_bank(saved, self.slots)
 
     def recipe(self, slot, recipe, revision):
         clean = check_update(slot, recipe, revision)

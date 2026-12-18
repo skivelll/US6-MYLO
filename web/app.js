@@ -309,18 +309,22 @@ function init(){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),60000);
  }
- const labels={filter:'Фильтр',shakal:'Шакал',brightness:'Яркость',volume:'Громкость',muted:'Без звука',date_stamp:'Дата'};
+ const labels={filter:'Фильтр',shakal:'Шакал',brightness:'Яркость',volume:'Громкость',muted:'Без звука',date_stamp:'Дата',shutter_sound:'Звук затвора',charge_sound:'Завершение зарядки'};
+ const editableLabels=()=>Object.fromEntries(Object.entries(labels).filter(([k])=>!state.legacy_sounds||!['shutter_sound','charge_sound'].includes(k)));
  const values=()=>Object.fromEntries(Object.keys(labels).map(k=>[k,field(k).type==='checkbox'?field(k).checked:Number(field(k).value)]));
  function delta(){
   const v=values(),diff=Object.keys(labels).filter(k=>state.settings[k]!==v[k]);
   for(const k of ['brightness','volume'])field(k).previousElementSibling.value=v[k]+'%';
-  $('delta').textContent=diff.map(k=>labels[k]).join(' · ');
-  $('apply').textContent='Применить'+(diff.length?' ('+diff.length+')':'');$('apply').disabled=!diff.length;
+   $('delta').textContent=diff.filter(k=>!state.legacy_sounds||!['shutter_sound','charge_sound'].includes(k)).map(k=>labels[k]).join(' · ');
+   const editableDiff=diff.filter(k=>!state.legacy_sounds||!['shutter_sound','charge_sound'].includes(k));
+   $('apply').textContent='Применить'+(editableDiff.length?' ('+editableDiff.length+')':'');$('apply').disabled=!editableDiff.length;
  }
  function config(){
   options(field('filter'),names);state.recipes?.forEach((r,i)=>{if(r)field('filter').add(new Option(r.name,i+6))});
   form.querySelector('fieldset').disabled=!online;
-  for(const k of Object.keys(labels))field(k)[field(k).type==='checkbox'?'checked':'value']=state.settings[k];
+   for(const k of Object.keys(labels))field(k)[field(k).type==='checkbox'?'checked':'value']=state.settings[k];
+   for(const k of ['shutter_sound','charge_sound'])field(k).disabled=!online||!!state.legacy_sounds;
+   $('preview_'+ 'shutter_sound').disabled=!!state.legacy_sounds;$('preview_'+ 'charge_sound').disabled=!!state.legacy_sounds;
   field('date_stamp').disabled=!state.clock_valid&&!state.settings.date_stamp;
   clockStatus();
   delta();
@@ -348,11 +352,11 @@ function init(){
   e.preventDefault();const target=values();form.querySelector('fieldset').disabled=$('reload').disabled=true;
   try{
    const old=await api('state');
-   if(Object.keys(labels).some(k=>old.settings[k]!==state.settings[k])||old.revision!==state.revision)throw Error('Настройки изменились. Нажмите «Обновить».');
+    if(Object.keys(editableLabels()).some(k=>old.settings[k]!==state.settings[k])||old.revision!==state.revision)throw Error('Настройки изменились. Нажмите «Обновить».');
    await api('settings','PUT',target,old.revision==null?{}:{'If-Match':'"'+old.revision+'"'});
    const updated=await api('state');
-   state.settings=updated.settings;state.revision=updated.revision;state.clock_valid=updated.clock_valid;
-   config();message(Object.keys(labels).every(k=>target[k]===state.settings[k])?'Сохранено':'Камера вернула другие значения. Проверьте настройки.');
+    state.settings=updated.settings;state.revision=updated.revision;state.clock_valid=updated.clock_valid;state.legacy_sounds=updated.legacy_sounds;
+    config();message(Object.keys(editableLabels()).every(k=>target[k]===state.settings[k])?'Сохранено':'Камера вернула другие значения. Проверьте настройки.');
    window.scrollTo(0,0);
   }catch(e){error(e)}finally{form.querySelector('fieldset').disabled=!online;$('reload').disabled=false}
  };

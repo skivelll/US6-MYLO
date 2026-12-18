@@ -9,7 +9,8 @@ from .usb_link import CameraError, UsbLink
 
 
 SERIAL = "1051DB40509C"
-READY = b"MYLO/1 READY\n"
+READY = b"MYLO/2 READY\n"
+LEGACY_READY = b"MYLO/1 READY\n"
 CACHE_BYTES = 16 * 1024 * 1024
 
 
@@ -40,22 +41,25 @@ def connect_matching(ports, constructor):
 class Session:
     def __init__(self, port):
         self.port = port
+        self.challenge = None
 
     def ready(self, op):
         # The old firmware accepts single-letter diagnostics. Only send a
         # binary request immediately after a successful PC-mode challenge.
         self.port.reset_input_buffer()
-        if self.port.write(b"Y") != 1:
-            raise ConnectionError("USB")
-        until = time.monotonic()+2.5
-        buf = bytearray()
-        while time.monotonic()<until and len(buf)<8192:
-            buf.extend(self.port.read(min(512, max(1, self.port.in_waiting))))
-            if buf.endswith(READY):
-                # The camera reads the complete JPEG for SHA-256 before the
-                # first response. Later chunks have a shorter inactivity bound.
-                self.idle = 35 if op == "photo" else 10
-                return
+        attempts = (self.challenge,) if self.challenge else ((b"Z", READY), (b"Y", LEGACY_READY))
+        for challenge, greeting in attempts:
+            if self.port.write(challenge) != 1:
+                raise ConnectionError("USB")
+            timeout = .3 if not self.challenge and challenge == b"Z" else 2.5
+            until = time.monotonic()+timeout
+            buf = bytearray()
+            while time.monotonic()<until and len(buf)<8192:
+                buf.extend(self.port.read(min(512, max(1, self.port.in_waiting))))
+                if buf.endswith(greeting):
+                    self.challenge = (challenge, greeting)
+                    self.idle = 35 if op == "photo" else 10
+                    return
         raise CameraError("На камере выберите «Передать → ПК по USB», затем нажмите «Обновить».")
 
     def write(self, packet):

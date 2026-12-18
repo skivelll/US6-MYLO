@@ -16,6 +16,8 @@ struct PowerRegisters {
 struct PowerStatus {
     bool available=false, adc_valid=false, charge_inhibited=false, control_error=false;
     bool charge_test_active=false,charging_active=false,automatic_charge_enabled=false;
+    bool usb_charge_automatic=false;
+    std::uint32_t usb_charge_session=0;
     UsbChargeState usb_charge_state=UsbChargeState::Off;
     std::uint32_t charge_test_remaining_ms=0;
     ChargeTestResult charge_test_result=ChargeTestResult::None;

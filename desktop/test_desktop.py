@@ -66,9 +66,9 @@ class Desktop(unittest.TestCase):
     def test_settings(self):
         def write(values):
             return request(self.port, "/api/settings", self.cookie, "PUT", values, **{"If-Match":'"1"'})[0]
-        for key, bad in (("shakal",4),("brightness",9),("volume",101),("filter",6),("muted",1),("other",0)):
+        for key, bad in (("shakal",4),("brightness",9),("volume",101),("filter",6),("muted",1),("other",0),("shutter_sound",8),("charge_sound",-1)):
             self.assertEqual(write(dict(DEFAULTS, **{key:bad})),400)
-        changed = dict(DEFAULTS, muted=True, volume=0, shakal=3)
+        changed = dict(DEFAULTS, muted=True, volume=0, shakal=3, shutter_sound=7, charge_sound=4)
         self.assertEqual(write(changed),200)
         self.assertEqual(write(DEFAULTS),409)
         self.assertEqual(Gallery(self.data).state()["settings"],changed)

@@ -1,4 +1,5 @@
 #include "mylo/usb_charging.hpp"
+#include "mylo/charge_sound.hpp"
 #include "test.hpp"
 using namespace mylo;
 struct UsbBus:PowerRegisterBus {
@@ -17,6 +18,40 @@ struct Rig {
     PowerStatus status(){return policy.status(now);}
 };
 int main(){
+    test("diagnostic_completion_does_not_play_charge_sound",[]{
+        Rig r;ChargeSound cue;r.run(2000);CHECK(!cue.update(r.status()));
+        CHECK(r.policy.pause(r.now));CHECK(r.policy.begin_diagnostic(r.now));
+        r.bus.r[0xb]=0xbc;r.step();
+        CHECK(r.status().usb_charge_state==UsbChargeState::Complete);
+        CHECK(!r.status().usb_charge_automatic);CHECK(r.status().automatic_charge_enabled);
+        CHECK(r.status().charge_test_result==ChargeTestResult::Completed);
+        CHECK(!cue.update(r.status()));
+        r.bus.usb(false);r.run(6000);r.bus.usb(true);r.run(2000);
+        CHECK(r.status().usb_charge_state==UsbChargeState::Charging);
+        r.bus.r[0xb]=0xbc;r.step();CHECK(r.status().usb_charge_automatic);CHECK(cue.update(r.status()));
+    });
+    test("completion_sound_requires_automatic_session_and_confirmed_hold",[]{
+        ChargeSound cue;PowerStatus s;
+        s.available=true;s.source=PowerSource::Usb;s.automatic_charge_enabled=true;s.usb_charge_automatic=true;
+        s.usb_charge_state=UsbChargeState::Charging;CHECK(!cue.update(s));
+        s.usb_charge_state=UsbChargeState::Complete;s.charge_test_result=ChargeTestResult::Completed;
+        s.faults_valid=true;CHECK(!cue.update(s));
+        s.charge_inhibited=true;s.control_error=true;CHECK(!cue.update(s));
+        s.control_error=false;s.fault_current=1;CHECK(!cue.update(s));
+        s.fault_current=0;CHECK(cue.update(s));CHECK(cue.update(s));cue.acknowledge();CHECK(!cue.update(s));
+        s.usb_charge_state=UsbChargeState::Preparing;CHECK(!cue.update(s));
+        s.usb_charge_state=UsbChargeState::Charging;s.charge_test_result=ChargeTestResult::Running;
+        CHECK(!cue.update(s));s.charge_test_result=ChargeTestResult::Completed;s.usb_charge_state=UsbChargeState::Complete;
+        CHECK(!cue.update(s));
+        s.usb_charge_state=UsbChargeState::Fault;CHECK(!cue.update(s));
+        s.usb_charge_state=UsbChargeState::Complete;CHECK(!cue.update(s));
+        s.usb_charge_state=UsbChargeState::Waiting;CHECK(!cue.update(s));++s.usb_charge_session;
+        s.automatic_charge_enabled=false;s.usb_charge_automatic=false;s.usb_charge_state=UsbChargeState::Charging;CHECK(!cue.update(s));
+        s.usb_charge_state=UsbChargeState::Complete;CHECK(!cue.update(s));
+        s.automatic_charge_enabled=true;s.usb_charge_automatic=true;
+        s.usb_charge_state=UsbChargeState::Charging;s.charge_test_result=ChargeTestResult::Running;CHECK(!cue.update(s));
+        s.charge_test_result=ChargeTestResult::Completed;s.usb_charge_state=UsbChargeState::Complete;CHECK(cue.update(s));
+    });
     test("automatic_work_resume_preserves_absolute12hour_budget",[]{
         for(const auto initial:{0u,0xfffff000u}) {
             Rig r(initial);r.run(1250);const auto start=r.now;CHECK(r.control.usb_charge_active());
@@ -76,15 +111,19 @@ int main(){
         CHECK(r.bus.r[4]==2);CHECK((r.bus.r[6]&0xfc)==0x40);r.run(10000);CHECK(r.bus.enables==1);
     });
     test("completion_is_latched_and_unknown_data_does_not_rearm",[]{
-        Rig r;r.run(2000);r.bus.r[0xb]=0xbc;r.step();
+        Rig r;ChargeSound cue;r.run(2000);CHECK(!cue.update(r.status()));r.bus.r[0xb]=0xbc;r.step();
         CHECK(!r.control.charging_active());CHECK(r.status().usb_charge_state==UsbChargeState::Complete);
         CHECK(!(r.bus.r[3]&0x10));CHECK(r.control.hold_verified());
-        r.run(10000);CHECK(r.bus.enables==1);
+        CHECK(cue.update(r.status()));cue.acknowledge();CHECK(!cue.update(r.status()));
+        r.bus.usb(false);r.run(6000);r.bus.usb(true);r.run(2000);
+        CHECK(r.status().usb_charge_state==UsbChargeState::Charging);CHECK(!cue.update(r.status()));
+        r.bus.r[0xb]=0xbc;r.step();CHECK(cue.update(r.status()));
+        r.run(10000);CHECK(r.bus.enables==2);
         r.bus.nack=true;r.run(1000);r.bus.nack=false;r.bus.r[0xb]=0xb4;r.run(6000);
-        CHECK(r.bus.enables==1);CHECK(!r.control.charging_active());
+        CHECK(r.bus.enables==2);CHECK(!r.control.charging_active());
         CHECK(r.status().usb_charge_state==UsbChargeState::Fault);
         r.bus.usb(false);r.run(6000);CHECK(r.status().usb_charge_state==UsbChargeState::Waiting);
-        r.bus.usb(true);r.run(6000);CHECK(r.bus.enables==2);
+        r.bus.usb(true);r.run(6000);CHECK(r.bus.enables==3);
     });
     test("pause_resume_and_stable_physical_reconnect_are_explicit",[]{
         Rig r;r.run(2000);CHECK(r.policy.pause(r.now));r.run(10000);
@@ -93,6 +132,16 @@ int main(){
         CHECK(r.policy.pause(r.now));r.bus.usb(false);r.step();r.bus.usb(true);r.run(6000);
         CHECK(r.bus.enables==2); //250ms disconnect is not a confirmed attachment boundary.
         r.bus.usb(false);r.run(6000);r.bus.usb(true);r.run(6000);CHECK(r.bus.enables==3);
+    });
+    test("resume_does_not_repeat_the_cue_until_a_new_usb_session",[]{
+        Rig r;ChargeSound cue;r.run(2000);CHECK(!cue.update(r.status()));r.bus.r[0xb]=0xbc;r.step();
+        CHECK(r.status().usb_charge_state==UsbChargeState::Complete);
+        CHECK(cue.update(r.status()));cue.acknowledge();
+        r.run(2000); // Refresh ADC data invalidated by the verified stop.
+        CHECK(r.policy.resume(r.now));r.run(2000);CHECK(r.bus.enables==2);
+        CHECK(!cue.update(r.status()));r.bus.r[0xb]=0xbc;r.step();CHECK(!cue.update(r.status()));
+        r.bus.usb(false);r.run(6000);r.bus.usb(true);r.run(2000);CHECK(r.bus.enables==3);
+        CHECK(!cue.update(r.status()));r.bus.r[0xb]=0xbc;r.step();CHECK(cue.update(r.status()));
     });
     test("fault_and_stale_sample_stop_and_do_not_retry",[]{
         for(bool stale:{false,true}) {

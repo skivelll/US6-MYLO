@@ -14,6 +14,20 @@ RECIPE = dict(version=1, name="Клён", base=2, p=[-100,25,57,100])
 
 
 class Recipes(unittest.TestCase):
+    def test_sound_settings_and_legacy_defaults(self):
+        from .gallery import validate
+        for key in ("shutter_sound", "charge_sound"):
+            for invalid in (-1, 8, True, 256):
+                with self.assertRaises(ValueError):
+                    validate(dict(DEFAULTS, **{key: invalid}))
+        legacy = {k: v for k, v in DEFAULTS.items() if k not in ("shutter_sound", "charge_sound")}
+        (self.data / "demo.json").write_text(json.dumps(dict(settings=legacy, revision=1)))
+        gallery = Gallery(self.data)
+        self.assertEqual(gallery.state()["settings"], DEFAULTS)
+        selected = dict(DEFAULTS, shutter_sound=7, charge_sound=4)
+        gallery.settings(selected, 1)
+        self.assertEqual(Gallery(self.data).state()["settings"], selected)
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)

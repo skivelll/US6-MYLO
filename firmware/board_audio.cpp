@@ -103,10 +103,10 @@ void worker(void*) {
 
 bool enqueue(Request request) {
     LifecycleGuard guard;
-    if(!guard.acquired){Diagnostics.println("AUDIO rejected transitioning");return false;}
-    if(!ready.load()){Diagnostics.println("AUDIO rejected not_ready");return false;}
+    if(!guard.acquired)return false;
+    if(!ready.load())return false;
     outstanding.fetch_add(1);
-    if(xQueueSend(requests,&request,0)!=pdTRUE){outstanding.fetch_sub(1);Diagnostics.println("AUDIO rejected queue_full");return false;}
+    if(xQueueSend(requests,&request,0)!=pdTRUE){outstanding.fetch_sub(1);return false;}
     return true;
 }
 } // namespace
@@ -158,8 +158,11 @@ bool audio_play_success(std::uint8_t volume,bool muted) {
 }
 bool audio_play_diagnostic() {return enqueue({240,4096,true});}
 bool audio_play_shutter(std::uint8_t volume,bool muted) {
+    return audio_play_theme(theme_id.load(),volume,muted);
+}
+bool audio_play_theme(std::uint8_t id,std::uint8_t volume,bool muted) {
+    if(id>7)return false;
     const int peak=shutter_peak(volume,muted);
-    const unsigned id=theme_id.load();
     const unsigned frames=shutter_clip(id).frames;
     if(!peak||!frames)return true;
     const unsigned ms=(frames*1000+sample_rate-1)/sample_rate;

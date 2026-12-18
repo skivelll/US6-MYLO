@@ -6,6 +6,7 @@ namespace mylo::board {
 bool audio_begin();
 bool audio_play_success(std::uint8_t volume, bool muted);
 bool audio_play_shutter(std::uint8_t volume, bool muted);
+bool audio_play_theme(std::uint8_t id, std::uint8_t volume, bool muted);
 bool audio_set_theme(std::uint8_t id);
 // A moderate 240 ms diagnostic tone; independent of saved mute/volume settings.
 bool audio_play_diagnostic();

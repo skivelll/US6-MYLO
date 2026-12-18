@@ -3,8 +3,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#fff8ed"><meta name="referrer" content="no-referrer">
 <title>US6:MYLO · Фотостудия</title>
-<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
-<script defer src="splash.js"></script><script defer src="sounds.js"></script></head><body>
+<link rel="stylesheet" href="style.css"><script defer src="sounds.js"></script><script defer src="app.js"></script>
+<script defer src="splash.js"></script></head><body>
 <header><div class="bar">
 <h1><svg width="39" height="34" viewBox="0 0 35 30" aria-hidden="true"><path d="M2 3H6V6H10V9H25V6H29V3H33V24H30V27H26V29H9V27H5V24H2Z" fill="currentColor"/><path stroke="#fff8ed" stroke-width="3" d="M10 13V19M25 13V19M16 22H19"/></svg>US6<span>:</span>MYLO</h1>
 <small id="connection" role="status">Подключение…</small>
@@ -107,6 +107,10 @@
 <hr><h3>Экран и звук</h3>
 <label>Яркость<output></output><input type="range" name="brightness" min="10" max="100"></label>
 <label>Громкость<output></output><input type="range" name="volume"></label>
+<label>Звук затвора<select name="shutter_sound"></select></label>
+<button type="button" id="preview_shutter_sound">Послушать затвор</button>
+<label>Завершение зарядки<select name="charge_sound"></select></label>
+<button type="button" id="preview_charge_sound">Послушать завершение зарядки</button>
 <label>Без звука<input type="checkbox" name="muted"></label>
 <p id="delta"></p><div class="row"><button type="button" id="cancel">Отменить</button><button id="apply" class="hot">Применить</button></div>
 </fieldset></form></section>

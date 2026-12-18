@@ -22,6 +22,8 @@ private:
     unsigned work_depth_=0;
     bool work_resume_=false;
     bool budget_running_=false;
+    bool last_completion_automatic_=false,absence_confirmed_=false;
+    std::uint32_t session_=0;
     std::uint32_t budget_started_=0;
 };
 }

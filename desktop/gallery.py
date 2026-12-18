@@ -12,7 +12,8 @@ from threading import Lock
 
 from PIL import Image, ImageDraw
 
-DEFAULTS = dict(filter=0, brightness=80, volume=50, muted=False, date_stamp=False, shakal=0)
+DEFAULTS = dict(filter=0, brightness=80, volume=50, muted=False, date_stamp=False, shakal=0,
+                shutter_sound=0, charge_sound=2)
 NAME = re.compile(r"MYLO_\d{6}(?:_EDIT_\d{4})?\.JPG", re.ASCII | re.I)
 MAX_BYTES = 16 * 1024 * 1024
 SLOTS = 4
@@ -58,7 +59,8 @@ def validate(settings, *, custom=False):
         if type(settings[key]) is not type(default):
             raise ValueError("Неверный тип настройки")
     for key, low, high in (("filter", 0, 5 + (SLOTS if custom else 0)), ("brightness", 10, 100),
-                           ("volume", 0, 100), ("shakal", 0, 3)):
+                           ("volume", 0, 100), ("shakal", 0, 3),
+                           ("shutter_sound", 0, 7), ("charge_sound", 0, 7)):
         if not low <= settings[key] <= high:
             raise ValueError("Значение вне диапазона")
     return settings.copy()
@@ -211,7 +213,10 @@ class Gallery:
                     if digest != _checksum(saved):
                         continue
                 slots = validate_bank(saved.get("recipes", self.slots))
-                active = with_bank(saved["settings"], slots)
+                settings = saved["settings"]
+                if isinstance(settings, dict) and settings.keys() == DEFAULTS.keys() - {"shutter_sound", "charge_sound"}:
+                    settings = dict(settings, shutter_sound=0, charge_sound=2)
+                active = with_bank(settings, slots)
                 revision = saved["revision"]
                 if type(revision) is not int or not 0 <= revision <= 0xffffffff:
                     continue

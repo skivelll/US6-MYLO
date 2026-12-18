@@ -38,6 +38,29 @@
  }
  if(typeof module!=='undefined')module.exports={names,pcm,encode};
  if(typeof document==='undefined')return;
+ let previewContext,previewSource,previewToken=0;
+ window.myloSounds={labels,async play(id,volume,muted){
+  const token=++previewToken;
+  if(previewSource){previewSource.stop();previewSource=null}
+  if(muted||!volume||id===7)return;
+  previewContext??=new AudioContext();
+  await previewContext.resume();
+  if(token!==previewToken)return;
+  const data=pcm(id,volume),buffer=previewContext.createBuffer(1,data.length,rate);
+  buffer.copyToChannel(Float32Array.from(data,v=>v/32768),0);
+  previewSource=previewContext.createBufferSource();previewSource.buffer=buffer;
+  previewSource.connect(previewContext.destination);previewSource.start();
+ }};
+ for(const name of ['shutter_sound','charge_sound']){
+  const select=document.querySelector('[name="'+name+'"]');
+  labels.forEach((label,id)=>select.add(new Option(label,id)));
+  select.value=String(Number(select.value)||0);
+  document.getElementById('preview_'+name).onclick=()=>{
+   const form=select.form;
+   window.myloSounds.play(Number(select.value),Number(form.elements.volume.value),form.elements.muted.checked)
+    .catch(()=>{document.getElementById('delta').textContent='Не удалось включить звук. Проверьте разрешения браузера.'});
+  };
+ }
  const root=document.getElementById('sounds');
  if(!root)return;
  root.innerHTML='<style>'+

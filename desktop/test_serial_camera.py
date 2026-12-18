@@ -12,8 +12,9 @@ from .usb_link import CHUNK, HEADER, CameraError, pack, read_frame
 
 
 class Peer:
-    def __init__(self, fault=None):
+    def __init__(self, fault=None, legacy=False):
         self.port, self.fault, self.closed = "COM50", fault, False
+        self.legacy = legacy
         self.calls = []
         self.file = sample(2)
         self.reset_input_buffer()
@@ -32,8 +33,10 @@ class Peer:
         self.closed = True
 
     def write(self, data):
-        if data == b"Y":
-            self.buf = BytesIO(b"stale log\n"+(b"" if self.fault=="legacy" else READY))
+        if data in (b"Y",b"Z"):
+            hello = (b"" if self.legacy and data == b"Z" else
+                     b"MYLO/1 READY\n" if data == b"Y" else READY)
+            self.buf = BytesIO(b"stale log\n"+(b"" if self.fault=="legacy" else hello))
             return 1
         seq = HEADER.unpack_from(data)[1]
         req = json.loads(read_frame(BytesIO(data), seq, 1024))
@@ -45,7 +48,9 @@ class Peer:
             result = dict(error="conflict")
         elif req["op"]=="state":
             i = req["offset"]
-            result = dict(settings=DEFAULTS, revision=7, clock_valid=False,
+            settings = {key:value for key,value in DEFAULTS.items()
+                        if not self.legacy or key not in ("shutter_sound", "charge_sound")}
+            result = dict(settings=settings, revision=7, clock_valid=False,
                           photos=[dict(name=f"MYLO_{i+1:06}.JPG", size=len(self.file))],
                           next=0 if self.fault=="cursor" else 1 if i==0 else None)
         elif req["op"]=="photo":
@@ -62,11 +67,25 @@ class Peer:
             result = dict(revision=8, recipes=bank)
         else:
             result = dict(settings=req["settings"])
+            if self.legacy:
+                result["settings"].pop("shutter_sound", None)
+                result["settings"].pop("charge_sound", None)
         self.buf=BytesIO(pack(seq,json.dumps(dict(result,version=1)).encode())+extra)
         return len(data)
 
 
 class CameraTests(unittest.TestCase):
+    def test_new_desktop_accepts_legacy_handshake(self):
+        peer=Peer(legacy=True)
+        cam=SerialCamera(lambda:peer)
+        state=cam.state()
+        self.assertTrue(state["legacy_sounds"])
+        changed = dict(DEFAULTS, volume=35)
+        self.assertEqual(cam.settings(changed,7), changed)
+        self.assertNotIn("charge_sound", peer.calls[-1]["settings"])
+        with self.assertRaises(CameraError):
+            cam.settings(dict(DEFAULTS, charge_sound=4),7)
+
     def test_no_port_without_exact_id(self):
         opened = []
         wanted = NS(vid=0x303a,pid=0x1001,serial_number=SERIAL,device="COM50")
@@ -99,7 +118,7 @@ class CameraTests(unittest.TestCase):
 
     def test_fail_closed_and_never_replay_writes(self):
         peer=Peer("legacy")
-        with patch("desktop.serial_camera.time.monotonic", side_effect=[0,0,3]):
+        with patch("desktop.serial_camera.time.monotonic", side_effect=[0,0,3,4,4,7]):
             with self.assertRaises(CameraError):
                 SerialCamera(lambda:peer).state()
         self.assertEqual(peer.calls,[])

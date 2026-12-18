@@ -18,6 +18,7 @@
 #include <cJSON.h>
 #include "mylo/shoot_date.hpp"
 #include "mylo/sound_theme.hpp"
+#include "mylo/charge_sound.hpp"
 #include <Preferences.h>
 #include <JPEGDEC.h>
 #include <esp_camera.h>
@@ -372,10 +373,12 @@ class BoardBackend : public UiBackend {
     Settings value_;
     std::string wifi_payload_, gallery_url_;
 public:
-    void begin() {recipes::load();Preferences prefs; prefs.begin("mylo",false);value_=decode_settings(prefs.getString("settings","").c_str());
+    void begin() {recipes::load();Preferences prefs; prefs.begin("mylo",false);
+        const String stored=prefs.getString("settings","");value_=decode_settings(stored.c_str());
         std::uint8_t sound[8];const size_t sound_size=prefs.getBytesLength("sound");
         ShutterTheme theme;
-        if(sound_size==sizeof sound&&prefs.getBytes("sound",sound,sizeof sound)==sizeof sound&&read_theme(reinterpret_cast<const char*>(sound),sizeof sound,theme)){board::audio_set_theme(theme.id);}
+        if(stored.indexOf("\nshutter_sound=")<0&&sound_size==sizeof sound&&prefs.getBytes("sound",sound,sizeof sound)==sizeof sound&&read_theme(reinterpret_cast<const char*>(sound),sizeof sound,theme)){value_.shutter_sound=theme.id;}
+        board::audio_set_theme(value_.shutter_sound);
         if(value_.wifi_password.empty()){char password[13];for(int i=0;i<12;++i)password[i]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[esp_random()%32];password[12]=0;value_.wifi_password=password;value_.wifi_join_qr_pending=true;auto encoded=encode_settings(value_);prefs.putString("settings",encoded.c_str());}
         prefs.end();
         if(value_.date_stamp&&!clock_set){date_needs_setting=true;value_.date_stamp=false;}}
@@ -385,7 +388,7 @@ public:
         if(!prefs.begin("mylo",false)) return false;
         auto encoded=encode_settings(candidate);bool ok=prefs.putString("settings",encoded.c_str())==encoded.size();prefs.end();
         if(ok){const bool sound_changed=value_.volume!=candidate.volume || value_.muted!=candidate.muted;
-            value_=candidate;ledcWrite(2,value_.brightness*255/100);
+            value_=candidate;board::audio_set_theme(value_.shutter_sound);ledcWrite(2,value_.brightness*255/100);
             if(sound_changed){
                 board::Diagnostics.printf("SOUND muted=%d volume=%u\n",value_.muted,unsigned(value_.volume));
                 success_tone(value_);
@@ -941,6 +944,13 @@ void loop() {
     board::wifi_scan_tick();
     board::power_tick();
     const auto power=board::power_status();
+    static ChargeSound charge_sound;
+    if(charge_sound.update(power)) {
+        const auto settings=backend.settings();
+        const bool queued=board::audio_play_theme(settings.charge_sound,settings.volume,settings.muted);
+        if(queued)charge_sound.acknowledge();
+        if(queued)board::Diagnostics.printf("CHARGE_SOUND queued=1 theme=%u\n",unsigned(settings.charge_sound));
+    }
     static auto previous_screen=device_ui.screen();
     if(previous_screen!=device_ui.screen()){
         if(previous_screen==UiScreen::Charge||device_ui.screen()==UiScreen::Charge)

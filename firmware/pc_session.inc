@@ -10,7 +10,9 @@ static mbedtls_sha256_context digest;
 static uint32_t hash_started=0;
 static uint8_t* chunk=nullptr;
 static constexpr size_t block_size=8192;
-static constexpr char hello[]="MYLO/1 READY\n";
+static constexpr char hello[]="MYLO/2 READY\n";
+static constexpr char legacy_hello[]="MYLO/1 READY\n";
+static bool legacy_host=false;
 static size_t greeting=0;
 static bool armed=false, quarantine=false, connected=false;
 static uint32_t last_io=0;
@@ -56,7 +58,7 @@ static void list(const cJSON* root){
     response+=",\"clock_valid\":";response+=clock_set?"true":"false";
     response+=",\"revision\":";response+=String(revision());
     response+=",\"recipes\":";response+=recipes::json();
-    response+=",\"settings\":";response+=settings_json();
+    response+=",\"settings\":";response+=settings_json(legacy_host);
     response+=",\"free\":";
     char amount[32];snprintf(amount,sizeof amount,"%llu",(unsigned long long)space.free_bytes);
     response+=space.state==StorageState::Ready?amount:"null";
@@ -154,7 +156,7 @@ static void dispatch(){
         else if(!backend.save_settings(value))fail("io");
         else {
             ++web_revision;
-            response="{\"version\":1,\"settings\":";response+=settings_json();
+            response="{\"version\":1,\"settings\":";response+=settings_json(legacy_host);
             response+=",\"revision\":";response+=String(revision());response+='}';
         }
     }else fail("invalid");
@@ -168,7 +170,7 @@ static bool tick(bool link){
         return true;
     }
     if(!link||!tud_cdc_connected()){
-        if(connected){clear();connected=false;message="ПК отключён.\nОткройте MYLO снова.";}
+        if(connected){legacy_host=false;clear();connected=false;message="ПК отключён.\nОткройте MYLO снова.";}
         drain();return true;
     }
     connected=true;
@@ -178,9 +180,11 @@ static bool tick(bool link){
     }
     Sink sink;
     if(greeting){
-        const auto n=std::min(size_t(sink.availableForWrite()),sizeof(hello)-greeting);
-        if(n)greeting+=sink.write(reinterpret_cast<const uint8_t*>(hello)+greeting-1,n);
-        if(greeting==sizeof hello){greeting=0;armed=true;last_io=now;}
+        const char* greeting_text=legacy_host?legacy_hello:hello;
+        const auto greeting_size=legacy_host?sizeof(legacy_hello):sizeof(hello);
+        const auto n=std::min(size_t(sink.availableForWrite()),greeting_size-greeting);
+        if(n)greeting+=sink.write(reinterpret_cast<const uint8_t*>(greeting_text)+greeting-1,n);
+        if(greeting==greeting_size){greeting=0;armed=true;last_io=now;}
         return true;
     }
     if(hash_left){
@@ -193,8 +197,8 @@ static bool tick(bool link){
         for(unsigned i=0;i<256&&Serial.available()>0;++i){
             int c=Serial.read();if(c<0)break;
             last_io=now;
-            if(!wire.receiving()&&c=='Y'){
-                clear();greeting=1;message="ПК подключён";break;
+            if(!wire.receiving()&&(c=='Y'||c=='Z')){
+                clear();legacy_host=c=='Y';greeting=1;message="ПК подключён";break;
             }
             if(armed&&wire.feed(uint8_t(c),now)){
                 armed=false;dispatch();

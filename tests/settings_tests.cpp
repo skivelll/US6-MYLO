@@ -2,6 +2,15 @@
 #include "test.hpp"
 using namespace mylo;
 int main() {
+    test("independent_sound_settings", [] {
+        Settings s; s.shutter_sound=7; s.charge_sound=4;
+        auto loaded=decode_settings(encode_settings(s));
+        CHECK(loaded.shutter_sound==7); CHECK(loaded.charge_sound==4);
+        auto legacy=decode_settings("MYLO_SETTINGS 1\nvolume=42\n");
+        CHECK(legacy.shutter_sound==0); CHECK(legacy.charge_sound==2);
+        auto invalid=decode_settings("MYLO_SETTINGS 1\nshutter_sound=256\ncharge_sound=-1\n");
+        CHECK(invalid.shutter_sound==0); CHECK(invalid.charge_sound==2);
+    });
     test("settings_roundtrip_all_fields", [] {
         Settings s; s.filter=FilterId::PinkNoise; s.brightness=42; s.volume=0; s.muted=true; s.date_stamp=true; s.shakal=3; s.wifi_password="ABC234XYZ789"; s.wifi_join_qr_pending=true;
         auto loaded=decode_settings(encode_settings(s));

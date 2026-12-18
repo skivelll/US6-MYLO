@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from .gallery import Gallery
-from .usb_link import CHUNK, UsbLink, pack, read_frame
+from .usb_link import CHUNK, CameraError, UsbLink, pack, read_frame
 
 
 class Loopback:
@@ -43,6 +43,30 @@ class Loopback:
 
 
 class TestAdapter(unittest.TestCase):
+    def test_old_firmware_state_and_settings_remain_usable(self):
+        class OldFirmware(Gallery):
+            def state(self):
+                state = super().state()
+                state["settings"] = {key: value for key, value in state["settings"].items()
+                                     if key not in ("shutter_sound", "charge_sound")}
+                return state
+
+            def settings(self, values, revision=None):
+                self.old_settings = values.copy()
+                return super().settings(dict(values, shutter_sound=0, charge_sound=2), revision)
+
+        with tempfile.TemporaryDirectory() as directory:
+            camera = OldFirmware(Path(directory))
+            peer = Loopback(camera)
+            link = UsbLink(peer)
+            state = link.state()
+            self.assertEqual((state["settings"]["shutter_sound"], state["settings"]["charge_sound"]), (0, 2))
+            self.assertTrue(state["legacy_sounds"])
+            link.settings(dict(state["settings"], volume=33))
+            self.assertNotIn("shutter_sound", camera.old_settings)
+            with self.assertRaises(CameraError):
+                link.settings(dict(state["settings"], charge_sound=5))
+
     def test_transport(self):
         with tempfile.TemporaryDirectory() as directory:
             cam = Gallery(Path(directory))
