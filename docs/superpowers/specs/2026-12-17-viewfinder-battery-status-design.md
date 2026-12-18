@@ -43,6 +43,15 @@ The percentage chip stays visible. The USB chip appears and stays visible while
 the power source is USB, regardless of the viewfinder panel timeout or charging
 state. An error may change its warning color without removing the USB label.
 
+When USB charging reaches the controller's verified `UsbChargeState::Complete`,
+replace the percentage text in the left viewfinder chip with
+`Аккумулятор заряжен`. Use a wider left chip for this message and keep the
+separate `USB` chip on its right. Show the completion message only while valid
+USB power is detected; after USB removal, return the left chip to the
+approximate percentage or `--%` when the estimate is unavailable. The display
+message is driven by controller completion, never by the estimated percentage
+reaching 100%.
+
 ## Verification
 
 Update the battery-monitor tests for USB BAT-node samples, retain tests proving

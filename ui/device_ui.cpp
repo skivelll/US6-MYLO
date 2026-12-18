@@ -181,8 +181,8 @@ void DeviceUi::build_viewfinder() {
         controls_.push_back({id,label});
         return label;
     };
-    power_header_=chip("power_header","--%",5,5,61);
-    power_usb_badge_=chip("power_usb_badge","USB",70,5,42);
+    power_header_=chip("power_header","--%",5,5,160);
+    power_usb_badge_=chip("power_usb_badge","USB",170,5,42);
     lv_obj_add_flag(power_usb_badge_,LV_OBJ_FLAG_HIDDEN);
     auto* no_sd=chip("no_sd","SD!",1,36,28);
     lv_obj_set_style_text_color(no_sd,lv_color_hex(0xFFB84D),0);
@@ -495,7 +495,11 @@ void DeviceUi::refresh_power() {
     const bool percent=estimate&&power.source==PowerSource::Battery&&power.voltage_is_battery;
     if(power_header_) {
         lv_obj_set_style_text_color(power_header_,lv_color_hex((power.control_error||fault||low)?0xFFB84D:paper),0);
-        if(estimate) {
+        if(power.available&&power.source==PowerSource::Usb&&power.usb_charge_state==UsbChargeState::Complete&&
+           power.charge==ChargeState::Held&&!power.control_error&&!fault) {
+            lv_label_set_text(power_header_,"Аккумулятор заряжен");
+        }
+        else if(estimate) {
             std::snprintf(value,sizeof value,"~%u%%",unsigned(power.battery_percent));lv_label_set_text(power_header_,value);
         }
         else lv_label_set_text(power_header_,"--%");

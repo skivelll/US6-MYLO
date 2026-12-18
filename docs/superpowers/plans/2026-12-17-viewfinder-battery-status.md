@@ -18,7 +18,7 @@
 - On controller completion, disable charging with `CHG_CONFIG=0`, verify the stop, and do not automatically restart on the same USB connection.
 - Display `--%` when measurement is unavailable, stale, or invalid.
 - Keep the USB badge visible whenever USB is detected, regardless of charging state or viewfinder panel timeout.
-- Keep all viewfinder elements within 240×240.
+- Keep all viewfinder elements within 240×240; the completion message uses a wider left chip so it remains beside the separate USB chip.
 
 ## Review Focus
 
@@ -81,6 +81,7 @@
 - [x] Run `python tools/build_ui.py --ui-only`; new assertions exposed stale simulator expectations for the former combined chip; updated them to the new separate indicator behavior.
 - [x] Implement two compact chips at the top-left. Keep the percentage chip continuously visible, display `--%` unless a fresh valid estimate exists and there is no fault/control error, and keep USB badge visible whenever source is USB.
 - [x] Re-run `python tools/build_ui.py --ui-only`; all UI assertions and bounds checks pass.
+- [x] Replace the percentage chip with `Аккумулятор заряжен` during verified USB controller completion; retain the separate USB chip and restore the percentage after USB removal.
 
 ### Task 4: Full verification
 
