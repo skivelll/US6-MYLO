@@ -181,7 +181,9 @@ void DeviceUi::build_viewfinder() {
         controls_.push_back({id,label});
         return label;
     };
-    power_header_=chip("power_header","--",5,5,54);
+    power_header_=chip("power_header","--%",5,5,61);
+    power_usb_badge_=chip("power_usb_badge","USB",70,5,42);
+    lv_obj_add_flag(power_usb_badge_,LV_OBJ_FLAG_HIDDEN);
     auto* no_sd=chip("no_sd","SD!",1,36,28);
     lv_obj_set_style_text_color(no_sd,lv_color_hex(0xFFB84D),0);
     chip("preset",filter_name(settings_.filter),4,155,122);
@@ -357,7 +359,7 @@ void DeviceUi::show(UiScreen screen) {
     for(auto& tile:tiles_)tile={};
     if(screen!=UiScreen::Photo)fullscreen_=false;
     if(screen==UiScreen::Viewfinder || screen==UiScreen::Gallery)selected_=0;
-    power_header_=nullptr; power_source_=nullptr; power_bat_=nullptr; power_usb_=nullptr; power_charge_=nullptr; power_note_=nullptr;
+    power_header_=nullptr;power_usb_badge_=nullptr;power_source_=nullptr;power_bat_=nullptr;power_usb_=nullptr;power_charge_=nullptr;power_note_=nullptr;
     charge_title_=charge_source_=charge_bat_=charge_current_=charge_phase_=charge_time_=charge_note_=nullptr;
     charge_press_valid_=false;
     const bool viewfinder=screen==UiScreen::Viewfinder;
@@ -487,19 +489,22 @@ void DeviceUi::refresh_power() {
     const bool fault=power.available&&(power.charge==ChargeState::Fault || (power.faults_valid&&power.fault_current)||policy_fault);
     const bool low=power.available&&power.adc_valid&&power.voltage_is_battery&&power.battery_voltage_valid&&
         power.source==PowerSource::Battery&&power.battery_warning==BatteryWarning::Low&&!power.control_error&&!fault;
-    const bool percent=power.available&&power.adc_valid&&power.voltage_is_battery&&power.battery_voltage_valid&&
-        power.source==PowerSource::Battery&&power.battery_percent_valid&&power.battery_percent<=100&&!power.control_error&&!fault;
+    const bool estimate=power.available&&power.adc_valid&&power.battery_voltage_valid&&
+        (power.source==PowerSource::Usb||(power.source==PowerSource::Battery&&power.voltage_is_battery))&&
+        power.battery_percent_valid&&power.battery_percent<=100&&!power.control_error&&!fault;
+    const bool percent=estimate&&power.source==PowerSource::Battery&&power.voltage_is_battery;
     if(power_header_) {
         lv_obj_set_style_text_color(power_header_,lv_color_hex((power.control_error||fault||low)?0xFFB84D:paper),0);
-        if(power.control_error||fault) lv_label_set_text(power_header_,power.available&&power.source==PowerSource::Usb?"USB!":"!");
-        else if(!power.available) lv_label_set_text(power_header_,"--");
-        else if(power.source==PowerSource::Usb) lv_label_set_text(power_header_,(power.charging_active||power.charge_test_active)?"USB+":"USB");
-        else if(percent) {
+        if(estimate) {
             std::snprintf(value,sizeof value,"~%u%%",unsigned(power.battery_percent));lv_label_set_text(power_header_,value);
         }
-        else if(power.voltage_is_battery && power.battery_voltage_valid) {
-            std::snprintf(value,sizeof value,"%u.%02uВ",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10)); lv_label_set_text(power_header_,value);
-        } else lv_label_set_text(power_header_,"--");
+        else lv_label_set_text(power_header_,"--%");
+        if(power_usb_badge_) {
+            lv_label_set_text(power_usb_badge_,"USB");
+            lv_obj_set_style_text_color(power_usb_badge_,lv_color_hex((power.control_error||fault)?0xFFB84D:paper),0);
+            if(power.available&&power.source==PowerSource::Usb)lv_obj_clear_flag(power_usb_badge_,LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(power_usb_badge_,LV_OBJ_FLAG_HIDDEN);
+        }
     }
     if(!power_source_) return;
     lv_obj_set_style_text_color(power_bat_,lv_color_hex(ink),0);
@@ -610,11 +615,11 @@ void DeviceUi::refresh() {
     if(screen_==UiScreen::Viewfinder) {
         if(panel_open_&&(busy||(lv_tick_elaps(panel_tick_)>=4000&&lv_disp_get_inactive_time(nullptr)>=4000)))set_panel(false);
         const auto power=backend_.power_status();
-        const bool warning=power.control_error||power.battery_warning==BatteryWarning::Low||
-            power.charge==ChargeState::Fault||(power.faults_valid&&power.fault_current)||
-            power.usb_charge_state==UsbChargeState::Fault||power.usb_charge_state==UsbChargeState::TimedOut;
-        if(warning||panel_open_||(power.available&&power.source==PowerSource::Usb))lv_obj_clear_flag(power_header_,LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(power_header_,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(power_header_,LV_OBJ_FLAG_HIDDEN);
+        if(power_usb_badge_) {
+            if(power.available&&power.source==PowerSource::Usb)lv_obj_clear_flag(power_usb_badge_,LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(power_usb_badge_,LV_OBJ_FLAG_HIDDEN);
+        }
         const auto notice=backend_.status();
         if(notice!=last_notice_) {
             last_notice_=notice;

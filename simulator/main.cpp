@@ -94,7 +94,7 @@ std::string transfer_url() const override{return transfer&&!usb_mode?qr_url:"";}
 std::string wifi_qr_payload() const override{return transfer&&!usb_mode?"WIFI:T:WPA;S:US6-MYLO;P:test1234;;":"";}
 std::string status() override{if(!extra_status.empty())return extra_status;return transfer?(usb_mode?"USB: подключите кабель":"Wi-Fi MYLO / test1234"):"Готово";} bool set_datetime(const std::string&) override{clock=true;return true;} bool date_time_valid() override{return clock;}
 };
-static void require(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
+static void require(bool condition,const char* message){if(!condition){std::cerr<<"SELF-TEST FAIL: "<<message<<'\n';throw std::runtime_error(message);}}
 static void click(DeviceUi& ui,const char* id){auto* object=ui.control(id);require(object,id); lv_obj_update_layout(object); lv_area_t area;lv_obj_get_coords(object,&area);mouse_x=(area.x1+area.x2)/2;mouse_y=(area.y1+area.y2)/2;pressed=true;pump(60);pressed=false;pump(60);}
 
 // Synthetic fixtures are exclusive to --power-demo and self-tests. The ordinary
@@ -224,8 +224,14 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     auto hidden=[&](){return lv_obj_has_flag(ui.control("settings"),LV_OBJ_FLAG_HIDDEN);};
     require(hidden(),"finder starts clean");
     pump(60);
-    require(std::count(pixels.begin(),pixels.end(),uint16_t(0x9cf3))==180*240,"entire portrait frame visible");
-    require(pixels[30]==0x9cf3&&pixels[239*240+209]==0x9cf3&&pixels[29]!=0x9cf3&&pixels[210]!=0x9cf3,"centered without crop");
+     const auto portrait_pixels=std::count(pixels.begin(),pixels.end(),uint16_t(0x9cf3));
+     require(portrait_pixels>=180*240-2000&&portrait_pixels<=180*240,"portrait frame remains visible below persistent power chip");
+     require(pixels[30]==0x9cf3&&pixels[239*240+209]==0x9cf3&&pixels[29]!=0x9cf3&&pixels[210]!=0x9cf3,"centered without crop");
+     require(std::string(lv_label_get_text(ui.control("power_header")))=="--%"&&!lv_obj_has_flag(ui.control("power_header"),LV_OBJ_FLAG_HIDDEN),"unknown estimate has persistent placeholder");
+     require(lv_obj_has_flag(ui.control("power_usb_badge"),LV_OBJ_FLAG_HIDDEN),"USB badge hidden when source is unknown");
+     lv_area_t percent_chip_area,usb_chip_area;lv_obj_get_coords(ui.control("power_header"),&percent_chip_area);lv_obj_get_coords(ui.control("power_usb_badge"),&usb_chip_area);
+     require(percent_chip_area.x1>=0&&percent_chip_area.x2<240&&usb_chip_area.x1>=0&&usb_chip_area.x2<240,"power chips stay within viewfinder width");
+     require(percent_chip_area.x2<usb_chip_area.x1,"percentage and USB chips do not overlap");
     click(ui,"finder");ui.shutter();
     require(hidden()&&backend.captures==1,"one shutter with open panel");
     backend.captures=0;
@@ -265,7 +271,7 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     }
     click(ui,"power");require(ui.screen()==UiScreen::Power,"power navigation");
     require(std::string(lv_label_get_text(ui.control("power_bat"))).find("нет данных")!=std::string::npos,"unknown battery stays unknown");
-    backend.power.available=true;backend.power.source=PowerSource::Usb;backend.power.charge=ChargeState::Held;
+     backend.power.available=backend.power.adc_valid=true;backend.power.source=PowerSource::Usb;backend.power.charge=ChargeState::Held;
     backend.power.charge_inhibited=true;backend.power.battery_voltage_valid=true;backend.power.bat_mv=4204;
     backend.power.usb_voltage_valid=true;backend.power.usb_mv=4900;
     auto* label=ui.control("power_bat");auto* parent=lv_obj_get_parent(label);const auto children=lv_obj_get_child_cnt(parent);
@@ -275,22 +281,24 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     require(std::string(lv_label_get_text(ui.control("power_note"))).find("OFF")!=std::string::npos,"USB reading warns about OFF path");
     require(std::string(lv_label_get_text(ui.control("power_charge")))==power_charge_text(ChargeState::Held),"charge hold visible");
     screenshot("build/ui_power_usb.bmp");
-    backend.power.source=PowerSource::Battery;backend.power.voltage_is_battery=true;backend.power.bat_mv=3890;
+     backend.power.source=PowerSource::Battery;backend.power.voltage_is_battery=true;backend.power.bat_mv=3890;
+     backend.power.battery_percent_valid=true;backend.power.battery_percent=55;
     backend.power.usb_voltage_valid=false;ui.refresh();pump(20);
     require(std::string(lv_label_get_text(label)).find("АКБ: 3.89")!=std::string::npos,"battery-only voltage shown");
     screenshot("build/ui_power_battery.bmp");
     click(ui,"power_back");require(ui.screen()==UiScreen::Settings,"power returns to settings");click(ui,"back");
-    require(std::string(lv_label_get_text(ui.control("power_header")))=="3.89В","battery header voltage");
-    screenshot("build/ui_power_header.bmp");backend.power.source=PowerSource::Usb;ui.refresh();
-    require(std::string(lv_label_get_text(ui.control("power_header")))=="USB","USB header state");
-    require(!lv_obj_has_flag(ui.control("power_header"),LV_OBJ_FLAG_HIDDEN),"USB remains on bare finder");
-    click(ui,"finder");pump(4100);ui.refresh();
-    require(hidden()&&!lv_obj_has_flag(ui.control("power_header"),LV_OBJ_FLAG_HIDDEN),"USB survives panel timeout");
-    backend.power.charging_active=true;ui.refresh();
-    require(std::string(lv_label_get_text(ui.control("power_header")))=="USB+","charging USB visible");
-    backend.power.charging_active=false;
-    backend.power.source=PowerSource::Battery;ui.refresh();
-    require(lv_obj_has_flag(ui.control("power_header"),LV_OBJ_FLAG_HIDDEN),"unplug hides normal header");
+     require(std::string(lv_label_get_text(ui.control("power_header")))=="~55%","battery percentage header");
+     screenshot("build/ui_power_header.bmp");backend.power.source=PowerSource::Usb;backend.power.voltage_is_battery=false;ui.refresh();
+     require(std::string(lv_label_get_text(ui.control("power_header")))=="~55%","valid USB BAT-node estimate stays visible");
+     require(std::string(lv_label_get_text(ui.control("power_usb_badge")))=="USB","separate USB badge state");
+     require(!lv_obj_has_flag(ui.control("power_header"),LV_OBJ_FLAG_HIDDEN)&&!lv_obj_has_flag(ui.control("power_usb_badge"),LV_OBJ_FLAG_HIDDEN),"both indicators remain on bare finder");
+     click(ui,"finder");pump(4100);ui.refresh();
+     require(hidden()&&!lv_obj_has_flag(ui.control("power_header"),LV_OBJ_FLAG_HIDDEN)&&!lv_obj_has_flag(ui.control("power_usb_badge"),LV_OBJ_FLAG_HIDDEN),"both indicators survive panel timeout");
+     backend.power.charging_active=true;ui.refresh();
+     require(std::string(lv_label_get_text(ui.control("power_usb_badge")))=="USB","USB badge independent of charging state");
+     backend.power.charging_active=false;
+     backend.power.source=PowerSource::Battery;backend.power.voltage_is_battery=true;ui.refresh();
+     require(!lv_obj_has_flag(ui.control("power_header"),LV_OBJ_FLAG_HIDDEN)&&lv_obj_has_flag(ui.control("power_usb_badge"),LV_OBJ_FLAG_HIDDEN),"percentage persists while USB badge hides after removal");
     backend.extra_status="Запись на SD";backend.busy=true;ui.refresh();pump(60);
     const auto frozen=pixels;
     pump(3000);ui.refresh();pump(60);
@@ -303,14 +311,14 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     require(lv_obj_has_flag(ui.control("status"),LV_OBJ_FLAG_HIDDEN),"saved clears without input");
     screenshot("build/ui_after_capture.bmp");
     backend.extra_status.clear();
-    backend.power.available=false;ui.refresh();require(std::string(lv_label_get_text(ui.control("power_header")))=="--","stale header cleared");
+     backend.power.available=false;ui.refresh();require(std::string(lv_label_get_text(ui.control("power_header")))=="--%","stale header cleared");
     ui.show(UiScreen::Power);pump(20);
     require(std::string(lv_label_get_text(ui.control("power_bat"))).find("нет данных")!=std::string::npos,"lost telemetry clears old voltage");
     screenshot("build/ui_power_unknown.bmp");backend.power.control_error=true;ui.refresh();pump(20);
     require(std::string(lv_label_get_text(ui.control("power_charge")))=="Запрет заряда не проверен","unverified charge inhibit explicit");
     require(std::string(lv_label_get_text(ui.control("power_note"))).find("Отключите USB")!=std::string::npos,"charge control failure requests USB disconnect");
     screenshot("build/ui_power_control_error.bmp");ui.show(UiScreen::Viewfinder);pump(20);
-    require(std::string(lv_label_get_text(ui.control("power_header")))=="!","control failure overrides unavailable header");
+     require(std::string(lv_label_get_text(ui.control("power_header")))=="--%","control failure invalidates estimate");
     backend.power=power_demo_status(2);require(backend.power.battery_warning==BatteryWarning::Low,"demo qualifies sustained low via monitor");
     ui.show(UiScreen::Power);ui.refresh();pump(20);
     require(std::string(lv_label_get_text(ui.control("power_note"))).find("Низкое напряжение")!=std::string::npos,"low voltage advisory visible");
@@ -339,14 +347,20 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     std::cout<<"POWER percent header width: "<<percent_size.x<<" / "<<lv_obj_get_width(percent_label)<<'\n';
     require(percent_size.x<=lv_obj_get_width(percent_label),"100 percent fits header");
     screenshot("build/ui_power_percent_full.bmp");
-    backend.power.source=PowerSource::Usb;ui.refresh();
-    require(std::string(lv_label_get_text(ui.control("power_header")))=="USB","USB clears an old estimate even if backend leaves it marked valid");
-    ui.show(UiScreen::Power);ui.refresh();
-    require(std::string(lv_label_get_text(ui.control("power_bat"))).find('%')==std::string::npos,"USB page clears old percentage");
-    backend.power=power_demo_status(1);backend.power.available=false;ui.show(UiScreen::Viewfinder);ui.refresh();
-    require(std::string(lv_label_get_text(ui.control("power_header")))=="--","stale telemetry clears estimate");
-    backend.power=power_demo_status(1);backend.power.adc_valid=false;ui.show(UiScreen::Viewfinder);ui.refresh();
-    require(std::string(lv_label_get_text(ui.control("power_header"))).find('%')==std::string::npos,"nonfresh ADC suppresses remembered percentage");
+      backend.power.source=PowerSource::Usb;backend.power.voltage_is_battery=false;ui.refresh();
+       require(std::string(lv_label_get_text(ui.control("power_header")))=="~100%","USB estimate uses fresh BAT-node voltage");
+       require(std::string(lv_label_get_text(ui.control("power_usb_badge")))=="USB","USB badge remains distinct from estimate");
+       lv_obj_get_coords(ui.control("power_header"),&percent_chip_area);lv_obj_get_coords(ui.control("power_usb_badge"),&usb_chip_area);
+      lv_obj_update_layout(ui.control("power_header"));lv_point_t full_percent_size{};
+      lv_txt_get_size(&full_percent_size,lv_label_get_text(ui.control("power_header")),lv_obj_get_style_text_font(ui.control("power_header"),LV_PART_MAIN),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+      require(full_percent_size.x<=lv_obj_get_width(ui.control("power_header")),"100 percent fits its chip beside USB");
+      require(percent_chip_area.x2<usb_chip_area.x1&&usb_chip_area.x2<240,"100 percent and USB chips do not overlap or exceed screen");
+       ui.show(UiScreen::Power);ui.refresh();
+      require(std::string(lv_label_get_text(ui.control("power_bat"))).find("Вход BAT: ")!=std::string::npos,"power page shows USB BAT voltage without cell estimate");
+      backend.power=power_demo_status(1);backend.power.available=false;ui.show(UiScreen::Viewfinder);ui.refresh();
+     require(std::string(lv_label_get_text(ui.control("power_header")))=="--%","stale telemetry clears estimate");
+     backend.power=power_demo_status(1);backend.power.adc_valid=false;ui.show(UiScreen::Viewfinder);ui.refresh();
+     require(std::string(lv_label_get_text(ui.control("power_header")))=="--%","nonfresh ADC suppresses remembered percentage");
     ui.show(UiScreen::Power);backend.power=power_demo_status(6);ui.refresh();pump(20);
     require(std::string(lv_label_get_text(ui.control("power_charge")))==power_charge_text(ChargeState::Fault),"fault outranks hold");
     require(std::string(lv_label_get_text(ui.control("power_note"))).find("Ошибка зарядника")!=std::string::npos,"fault note outranks profile notice");
@@ -354,7 +368,7 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     backend.power.source=PowerSource::Battery;backend.power.voltage_is_battery=true;backend.power.usb_voltage_valid=false;ui.refresh();
     require(std::string(lv_label_get_text(ui.control("power_bat"))).find('%')==std::string::npos,"current fault suppresses stale percentage");
     ui.show(UiScreen::Viewfinder);ui.refresh();
-    require(std::string(lv_label_get_text(ui.control("power_header")))=="!","current fault replaces header percentage");
+     require(std::string(lv_label_get_text(ui.control("power_header")))=="--%","current fault invalidates estimate");
     ui.show(UiScreen::Power);ui.refresh();
     screenshot("build/ui_power_fault.bmp");
     backend.power=power_demo_status(4);ui.refresh();pump(20);
@@ -443,9 +457,12 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
         click(ui,"power");
         require(backend.power.charging_active&&backend.usb_charge_pauses==0&&backend.usb_charge_resumes==0,"navigation preserves USB charging");
     }
-    click(ui,"charge_toggle");require(backend.usb_charge_pauses==1&&!backend.power.charging_active,"normal charge pause invoked");
-    require(std::string(lv_label_get_text(ui.control("charge_phase")))=="Заряд на паузе","paused state visible");
-    screenshot("build/ui_usb_charge_paused.bmp");
+     click(ui,"charge_toggle");require(backend.usb_charge_pauses==1&&!backend.power.charging_active,"normal charge pause invoked");
+     require(std::string(lv_label_get_text(ui.control("charge_phase")))=="Заряд на паузе","paused state visible");
+     ui.show(UiScreen::Viewfinder);ui.refresh();
+     require(!lv_obj_has_flag(ui.control("power_usb_badge"),LV_OBJ_FLAG_HIDDEN)&&std::string(lv_label_get_text(ui.control("power_usb_badge")))=="USB","USB badge persists while charging is paused");
+     ui.show(UiScreen::Charge);ui.refresh();
+     screenshot("build/ui_usb_charge_paused.bmp");
     click(ui,"charge_back");click(ui,"power");
     require(!backend.power.charging_active&&backend.usb_charge_pauses==1&&backend.usb_charge_resumes==0,"navigation preserves pause");
     backend.refuse_charge=true;click(ui,"charge_toggle");
@@ -466,7 +483,8 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     require(std::string(lv_label_get_text(ui.control("power_charge")))=="Истекло время заряда","power page retains normal timeout");
     require(std::string(lv_label_get_text(ui.control("power_note"))).find("Автоповтора нет")!=std::string::npos,"power page retains latched policy fault notice");
     ui.show(UiScreen::Viewfinder);ui.refresh();
-    require(std::string(lv_label_get_text(ui.control("power_header")))=="USB!","latched charge fault retains USB");
+     require(std::string(lv_label_get_text(ui.control("power_header")))=="--%","latched charge fault invalidates percentage");
+     require(std::string(lv_label_get_text(ui.control("power_usb_badge")))=="USB"&&!lv_obj_has_flag(ui.control("power_usb_badge"),LV_OBJ_FLAG_HIDDEN),"latched charge fault retains USB badge");
     ui.show(UiScreen::Charge);pump(20);
     backend.power.usb_charge_state=UsbChargeState::Paused;backend.power.charge_current_valid=false;ui.refresh();
     require(std::string(lv_label_get_text(ui.control("charge_current"))).find("100 мА")==std::string::npos,"paused stale current cleared");

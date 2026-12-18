@@ -138,12 +138,19 @@ int main(){
         TrialBus b;PowerControl c(b);ready(b,c);CHECK(c.start_charge_test(250));
         b.r[0xb]=0xbc;c.tick(500);CHECK(!c.charge_test_active());
         CHECK(c.status(500).charge_test_result==ChargeTestResult::Completed);
+        CHECK(!(b.r[3]&0x10));CHECK(c.hold_verified());
         b.r[0xb]=0xb4;b.complete();c.tick(750);b.complete();c.tick(1000);CHECK(c.start_charge_test(1000));
         c.tick(1250);b.complete();b.r[0xb]=0xb4;c.tick(1500);CHECK(c.status(1500).adc_valid);
         CHECK(c.stop_charge_test(1500));CHECK(c.status(1500).adc_valid);CHECK(c.hold_verified());
         CHECK(!c.status(1500).charge_current_valid);
         c.begin(2000);CHECK(!c.charge_test_active());CHECK(!(b.r[3]&0x10));
         CHECK(c.status(2000).charge_test_result==ChargeTestResult::None);
+    });
+    test("charge_controller_completion_is_not_reported_when_stop_is_unverified",[]{
+        TrialBus b;PowerControl c(b);ready(b,c);CHECK(c.start_charge_test(250));
+        b.r[0xb]=0xbc;b.fail_write=3;c.tick(500);
+        CHECK(!c.charge_test_active());CHECK(c.status(500).charge_test_result==ChargeTestResult::Completed);
+        CHECK(!c.hold_verified());CHECK(c.status(500).control_error);CHECK(b.r[3]&0x10);
     });
     test("charge_trial_4144mV_early_guard_uses_only_a_post_enable_measurement",[]{
         for(const auto code:{91,92}) {

@@ -28,6 +28,7 @@ private:
     lv_obj_t* image_ = nullptr;
     bool capture_visible_ = false;
     lv_obj_t* power_header_ = nullptr;
+    lv_obj_t* power_usb_badge_ = nullptr;
     lv_obj_t* power_source_ = nullptr;
     lv_obj_t* power_bat_ = nullptr;
     lv_obj_t* power_usb_ = nullptr;

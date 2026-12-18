@@ -78,9 +78,11 @@ int main(){
     test("completion_is_latched_and_unknown_data_does_not_rearm",[]{
         Rig r;r.run(2000);r.bus.r[0xb]=0xbc;r.step();
         CHECK(!r.control.charging_active());CHECK(r.status().usb_charge_state==UsbChargeState::Complete);
+        CHECK(!(r.bus.r[3]&0x10));CHECK(r.control.hold_verified());
         r.run(10000);CHECK(r.bus.enables==1);
         r.bus.nack=true;r.run(1000);r.bus.nack=false;r.bus.r[0xb]=0xb4;r.run(6000);
         CHECK(r.bus.enables==1);CHECK(!r.control.charging_active());
+        CHECK(r.status().usb_charge_state==UsbChargeState::Fault);
         r.bus.usb(false);r.run(6000);CHECK(r.status().usb_charge_state==UsbChargeState::Waiting);
         r.bus.usb(true);r.run(6000);CHECK(r.bus.enables==2);
     });

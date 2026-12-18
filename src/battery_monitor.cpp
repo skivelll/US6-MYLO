@@ -20,8 +20,9 @@ std::uint8_t voltage_percentage(std::uint16_t mv) {
 }
 }
 void BatteryMonitor::update(const PowerStatus& status,std::uint32_t now) {
-    const bool valid=status.available && status.adc_valid && !status.control_error &&
-        status.source==PowerSource::Battery && status.voltage_is_battery &&
+    const bool source_valid=(status.source==PowerSource::Battery&&status.voltage_is_battery)||
+        status.source==PowerSource::Usb;
+    const bool valid=status.available && status.adc_valid && !status.control_error && source_valid &&
         status.battery_voltage_valid && status.charge!=ChargeState::Fault &&
         !(status.faults_valid && status.fault_current);
     if(!valid) {
@@ -48,6 +49,7 @@ void BatteryMonitor::update(const PowerStatus& status,std::uint32_t now) {
         }
     }
     seen_=true;last_seen_=now;
+    if(status.source!=PowerSource::Battery) {warning_=BatteryWarning::Unknown;pending_=false;return;}
     const bool low=warning_==BatteryWarning::Low;
     const bool transition=low?status.bat_mv>=3650:status.bat_mv<=3500;
     if(!transition) {pending_=false;return;}

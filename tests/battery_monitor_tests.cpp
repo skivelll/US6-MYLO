@@ -6,6 +6,10 @@ PowerStatus battery(unsigned mv) {
     PowerStatus s;s.available=s.adc_valid=s.battery_voltage_valid=s.voltage_is_battery=true;
     s.source=PowerSource::Battery;s.bat_mv=static_cast<std::uint16_t>(mv);return s;
 }
+PowerStatus usb_bat(unsigned mv) {
+    PowerStatus s;s.available=s.adc_valid=s.battery_voltage_valid=s.usb_voltage_valid=true;
+    s.source=PowerSource::Usb;s.bat_mv=static_cast<std::uint16_t>(mv);return s;
+}
 void feed(BatteryMonitor& monitor,const PowerStatus& s,std::uint32_t start,unsigned duration) {
     for(unsigned offset=0;offset<=duration;offset+=1000) monitor.update(s,start+offset);
 }
@@ -15,6 +19,15 @@ int main() {
         BatteryMonitor monitor;CHECK(!monitor.estimate_valid());
         monitor.update(battery(3840),0);
         CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==55);
+    });
+    test("battery_percentage_uses_fresh_usb_bat_node_samples",[]{
+        BatteryMonitor monitor;monitor.update(usb_bat(3840),0);
+        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==55);
+        feed(monitor,usb_bat(3884),1000,9000);
+        CHECK(monitor.estimated_percent()==55);
+        monitor.update(usb_bat(3884),11000);
+        CHECK(monitor.estimated_percent()==60);
+        CHECK(monitor.warning()==BatteryWarning::Unknown);
     });
     test("battery_percentage_curve_is_bounded_monotonic_and_rounded",[]{
         unsigned prior=0;
@@ -90,8 +103,8 @@ int main() {
         BatteryMonitor monitor;feed(monitor,battery(3500),0,10000);
         feed(monitor,battery(3600),11000,20000);CHECK(monitor.warning()==BatteryWarning::Low);
     });
-    test("battery_invalid_or_usb_data_clear_warning_and_timing",[]{
-        for(unsigned invalid=0;invalid<9;++invalid) {
+    test("battery_invalid_data_clears_warning_and_estimate",[]{
+        for(unsigned invalid=0;invalid<8;++invalid) {
             BatteryMonitor monitor;feed(monitor,battery(3300),0,10000);
             auto s=battery(3300);
             switch(invalid) {
@@ -99,17 +112,20 @@ int main() {
                 case 1:s.adc_valid=false;break;
                 case 2:s.battery_voltage_valid=false;break;
                 case 3:s.voltage_is_battery=false;break;
-                case 4:s.source=PowerSource::Usb;break;
-                case 5:s.source=PowerSource::Unknown;break;
-                case 6:s.control_error=true;break;
-                case 7:s.charge=ChargeState::Fault;break;
-                case 8:s.faults_valid=true;s.fault_current=0x10;break;
+                case 4:s.source=PowerSource::Unknown;break;
+                case 5:s.control_error=true;break;
+                case 6:s.charge=ChargeState::Fault;break;
+                case 7:s.faults_valid=true;s.fault_current=0x10;break;
             }
             monitor.update(s,11000);CHECK(monitor.warning()==BatteryWarning::Unknown);
             CHECK(!monitor.estimate_valid());CHECK(monitor.estimated_percent()==0);
             feed(monitor,battery(3300),12000,9000);CHECK(monitor.warning()==BatteryWarning::None);
             CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==0);
         }
+        BatteryMonitor usb_monitor;feed(usb_monitor,battery(3300),0,10000);
+        usb_monitor.update(usb_bat(3300),11000);
+        CHECK(usb_monitor.warning()==BatteryWarning::Unknown);
+        CHECK(usb_monitor.estimate_valid());CHECK(usb_monitor.estimated_percent()==0);
     });
     test("battery_polling_gap_restarts_debounce_and_clears_old_warning",[]{
         BatteryMonitor monitor;feed(monitor,battery(3400),0,9000);
