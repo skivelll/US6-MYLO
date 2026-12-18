@@ -49,6 +49,7 @@ class FakePort:
         self.port = "COM_FAKE"
 
     def open(self):
+        self.line_state_at_open = (self.dtr, self.rts)
         self.is_open = True
 
     def close(self):
@@ -515,11 +516,11 @@ class FakeSerialRunTests(unittest.TestCase):
             self.assertEqual(summary["reason"], "power_status_timeout")
             self.assertEqual(sum(command == b"p" for _, command in port.writes), 1)
 
-    def test_usb_open_does_not_toggle_dtr(self):
+    def test_usb_open_asserts_dtr_for_telemetry_without_enabling_rts(self):
         with tempfile.TemporaryDirectory() as temporary:
             _, port, _ = self.run_fake(Path(temporary), [OSError("unplugged")])
-            self.assertIs(port.dtr, False)
-            self.assertIs(port.rts, False)
+            self.assertEqual(port.line_state_at_open, (True, False))
+            self.assertEqual((port.dtr, port.rts), (True, False))
 
     def test_serial_open_failure_is_terminal_without_retry_loop(self):
         with tempfile.TemporaryDirectory() as temporary:

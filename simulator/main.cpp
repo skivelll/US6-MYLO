@@ -335,10 +335,10 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     screenshot("build/ui_power_low_header.bmp");
     backend.power=power_demo_status(1);ui.refresh();
     require(lv_obj_get_style_text_color(ui.control("power_header"),LV_PART_MAIN).full==lv_color_hex(0xF8EDF2).full,"normal header clears warning color");
-    require(std::string(lv_label_get_text(ui.control("power_header")))=="~55%","approximate battery header from monitor");
+     require(std::string(lv_label_get_text(ui.control("power_header")))=="~65%","approximate battery header from monitor");
     screenshot("build/ui_power_percent_header.bmp");
     ui.show(UiScreen::Power);ui.refresh();pump(20);
-    require(std::string(lv_label_get_text(ui.control("power_bat"))).find("~55%")!=std::string::npos,"power page shows estimate with voltage");
+     require(std::string(lv_label_get_text(ui.control("power_bat"))).find("~65%")!=std::string::npos,"power page shows estimate with voltage");
     require(std::string(lv_label_get_text(ui.control("power_note"))).find("Оценка по напряжению")!=std::string::npos,"percentage has explicit estimate note");
     screenshot("build/ui_power_percent.bmp");
     backend.power.battery_percent=100;ui.show(UiScreen::Viewfinder);ui.refresh();pump(20);
@@ -432,7 +432,7 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     screenshot("build/ui_charge_control_error.bmp");backend.refuse_charge=false;
     backend.power=power_demo_status(1);backend.power.automatic_charge_enabled=true;
       backend.power.usb_charge_state=UsbChargeState::Waiting;ui.show(UiScreen::Settings);click(ui,"power");
-    require(std::string(lv_label_get_text(ui.control("charge_bat"))).find("~55%")!=std::string::npos,"unified battery percentage");
+     require(std::string(lv_label_get_text(ui.control("charge_bat"))).find("~65%")!=std::string::npos,"unified battery percentage");
     screenshot("build/ui_usb_charge_battery.bmp");
     backend.power=power_demo_status(3);backend.power.bat_mv=3984;backend.power.automatic_charge_enabled=true;
     ui.refresh();pump(30);
@@ -485,8 +485,8 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
      backend.power.control_error=true;ui.refresh();
      require(std::string(lv_label_get_text(ui.control("power_header")))=="--%","control error suppresses completion message");
      backend.power=completed_power;
-     backend.power.source=PowerSource::Battery;backend.power.voltage_is_battery=true;backend.power.usb_voltage_valid=false;backend.power.bat_mv=3840;backend.power.battery_percent=55;ui.refresh();
-     require(std::string(lv_label_get_text(ui.control("power_header")))=="~55%","battery estimate returns after USB removal");
+      backend.power.source=PowerSource::Battery;backend.power.voltage_is_battery=true;backend.power.usb_voltage_valid=false;backend.power.bat_mv=3840;backend.power.battery_percent=55;ui.refresh();
+      require(std::string(lv_label_get_text(ui.control("power_header")))=="~55%","battery estimate returns after USB removal");
      require(lv_obj_has_flag(ui.control("power_usb_badge"),LV_OBJ_FLAG_HIDDEN),"USB badge disappears on unplug even if completion is still latched");
      backend.power=completed_power;ui.show(UiScreen::Charge);ui.refresh();
      backend.power.usb_charge_state=UsbChargeState::Fault;ui.refresh();

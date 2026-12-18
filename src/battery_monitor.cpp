@@ -18,6 +18,10 @@ std::uint8_t voltage_percentage(std::uint16_t mv) {
     }
     return 100;
 }
+std::uint8_t battery_display_percentage(std::uint8_t percentage) {
+    const unsigned scaled_steps=(unsigned(percentage)*100+212)/425;
+    return static_cast<std::uint8_t>(std::min(100u,scaled_steps*5));
+}
 }
 void BatteryMonitor::update(const PowerStatus& status,std::uint32_t now) {
     const bool source_valid=(status.source==PowerSource::Battery&&status.voltage_is_battery)||
@@ -29,7 +33,8 @@ void BatteryMonitor::update(const PowerStatus& status,std::uint32_t now) {
         warning_=BatteryWarning::Unknown;seen_=pending_=false;
         estimate_valid_=percent_pending_=false;percentage_=candidate_=0;return;
     }
-    const auto target=voltage_percentage(status.bat_mv);
+    auto target=voltage_percentage(status.bat_mv);
+    if(status.source==PowerSource::Battery) target=battery_display_percentage(target);
     if(!seen_ || std::uint32_t(now-last_seen_)>3000) {
         warning_=BatteryWarning::None;pending_=false;
         percentage_=target;estimate_valid_=true;percent_pending_=false;

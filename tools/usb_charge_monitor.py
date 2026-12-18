@@ -557,7 +557,9 @@ def run_monitor(root: Path, max_runtime: float | None = None) -> Path:
                     try:
                         port = serial.Serial(port=None, baudrate=115200, timeout=0.15, write_timeout=2)
                         port.port = ports[0].device
-                        port.dtr = False
+                        # USB CDC sends diagnostics only with DTR asserted. Set
+                        # it before opening, without the RTS reset sequence.
+                        port.dtr = True
                         port.rts = False
                         port.open()
                         session.note("OPEN " + port.port)
