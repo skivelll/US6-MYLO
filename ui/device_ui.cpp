@@ -1,9 +1,13 @@
 #include "mylo/device_ui.hpp"
+#include "mylo/lcd_trace.hpp"
 #include "mylo/power_control.hpp"
 #include "mylo_loader.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#ifdef ESP_PLATFORM
+#include <esp_ota_ops.h>
+#endif
 
 extern "C" { LV_FONT_DECLARE(mylo_font); }
 namespace mylo {
@@ -50,7 +54,7 @@ const char* sound_status(const Settings& s) {
 }
 
 bool primary_action(const char* id) {
-    const char* actions[] = {"filter_done", "set_clock", "wifi", "transfer", "confirm_delete", "charge_toggle", "change_wifi_password"};
+    const char* actions[] = {"filter_done", "timer", "wifi", "transfer", "confirm_delete", "charge_toggle", "change_wifi_password"};
     for(const auto* action : actions) if(std::strcmp(id, action) == 0) return true;
     return false;
 }
@@ -85,7 +89,7 @@ lv_obj_t* bounded_message(lv_obj_t* parent,const char* value,int y,int height) {
     auto* label=lv_label_create(parent); lv_label_set_long_mode(label,LV_LABEL_LONG_DOT); lv_obj_set_size(label,230,height); lv_obj_set_pos(label,5,y); lv_obj_update_layout(label); lv_label_set_text(label,value); lv_obj_set_style_bg_color(label,lv_obj_get_style_bg_color(parent,LV_PART_MAIN),0); lv_obj_set_style_bg_opa(label,LV_OPA_COVER,0); return label;
 }
 }
-DeviceUi::~DeviceUi() { for(auto& d:descriptors_)lv_img_cache_invalidate_src(&d); lv_img_cache_invalidate_src(&image_descriptor_); if(root_) lv_obj_del(root_); }
+DeviceUi::~DeviceUi() { backend_.cancel_tile(); for(auto& d:descriptors_)lv_img_cache_invalidate_src(&d); lv_img_cache_invalidate_src(&image_descriptor_); if(root_) lv_obj_del(root_); }
 void DeviceUi::create() { settings_=normalize_settings(backend_.settings()); root_=lv_obj_create(nullptr); lv_obj_set_size(root_,240,240); lv_obj_clear_flag(root_,LV_OBJ_FLAG_SCROLLABLE); lv_obj_set_scrollbar_mode(root_,LV_SCROLLBAR_MODE_OFF); lv_obj_set_style_pad_all(root_,0,0); lv_obj_set_style_border_width(root_,0,0); lv_obj_set_style_bg_color(root_,lv_color_hex(paper),0); lv_obj_set_style_text_color(root_,lv_color_hex(ink),0); lv_obj_set_style_text_font(root_,&mylo_font,0); lv_scr_load(root_); show(UiScreen::Viewfinder); }
 void DeviceUi::text(const char* value,int x,int y,int width) { auto* label=lv_label_create(root_); lv_label_set_text(label,value); lv_obj_set_pos(label,x,y); lv_obj_set_width(label,width); }
 lv_obj_t* DeviceUi::button(const char* id,const char* value,int x,int y,int width,lv_event_cb_t callback) {
@@ -121,7 +125,13 @@ lv_obj_t* DeviceUi::button(const char* id,const char* value,int x,int y,int widt
     lv_obj_center(l); controls_.push_back({id,b}); return b;
 }
 lv_obj_t* DeviceUi::control(const char* id) const { for(const auto& item:controls_) if(item.first==id) return item.second; return nullptr; }
-void DeviceUi::event(lv_event_t* event) { auto* self=static_cast<DeviceUi*>(lv_event_get_user_data(event)); std::string id; for(const auto& item:self->controls_) if(item.second==lv_event_get_target(event)) id=item.first; if(!id.empty()) self->action(id); }
+void DeviceUi::event(lv_event_t* event) {
+    HW_LCD(lcdtrace::Click traceClick;)
+    auto* self=static_cast<DeviceUi*>(lv_event_get_user_data(event));
+    std::string id;
+    for(const auto& item:self->controls_) if(item.second==lv_event_get_target(event)) id=item.first;
+    if(!id.empty()) self->action(id);
+}
 void DeviceUi::charge_pointer_event(lv_event_t* event) {
     auto* self=static_cast<DeviceUi*>(lv_event_get_user_data(event));
     if(lv_event_get_code(event)==LV_EVENT_PRESSED) {
@@ -184,6 +194,8 @@ void DeviceUi::build_viewfinder() {
     power_header_=chip("power_header","--%",5,5,160);
     power_usb_badge_=chip("power_usb_badge","USB",170,5,42);
     lv_obj_add_flag(power_usb_badge_,LV_OBJ_FLAG_HIDDEN);
+    auto* timer=chip("delay","",61,40,118);
+    lv_obj_add_flag(timer,LV_OBJ_FLAG_HIDDEN);
     auto* no_sd=chip("no_sd","SD!",1,36,28);
     lv_obj_set_style_text_color(no_sd,lv_color_hex(0xFFB84D),0);
     chip("preset",filter_name(settings_.filter),4,155,122);
@@ -204,12 +216,11 @@ void DeviceUi::refresh_storage() {
     auto* label=control("sd_label");
     auto* bar=control("sd_free");
     if(!label||!bar)return;
-    const auto info=backend_.storage_info();
+    const auto info=screen_==UiScreen::Gallery?backend_.gallery_space():backend_.storage_info();
     char value[128];
     if(info.state!=StorageState::Ready||!info.total_bytes||info.free_bytes>info.total_bytes){
         lv_obj_add_flag(bar,LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(label,info.state==StorageState::Missing?"Нет карты SD":
-            info.state==StorageState::Busy?"Карта SD занята":"SD: нет данных");
+        lv_label_set_text(label,info.state==StorageState::Missing?"\u041d\u0435\u0442 \u043a\u0430\u0440\u0442\u044b SD":info.state==StorageState::Busy?"\u041a\u0430\u0440\u0442\u0430 SD \u0437\u0430\u043d\u044f\u0442\u0430":info.state==StorageState::Blocked?"SD \u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043d\u0430":"SD: \u043d\u0435\u0442 \u0434\u0430\u043d\u043d\u044b\u0445");
         return;
     }
     lv_obj_clear_flag(bar,LV_OBJ_FLAG_HIDDEN);
@@ -237,60 +248,96 @@ void DeviceUi::read_page() {
     if(has_older_)photos_.resize(page_size);
 }
 void DeviceUi::build_grid() {
-    {
-        BusyOverlay waiting(root_,"Читаем карту");
-        refresh_storage();
-        read_page();
-    }
+    if(grid_revision_!=backend_.gallery_revision()){before_=1000000;newer_pages_.clear();}
+    grid_revision_=backend_.gallery_revision();
+    refresh_storage();
+    read_page();
+    quiet_=lv_tick_get();
     tile_cursor_=0;
+    HW_LCD(lcdtrace::r.expected=photos_.size();)
     for(std::size_t i=0;i<photos_.size();++i){
-        const auto title=std::string("Фото ")+std::to_string(photos_[i].id);
+        const auto title=std::string("Загрузка\n")+std::to_string(photos_[i].id);
         auto* tile=button(("photo:"+std::to_string(photos_[i].id)).c_str(),title.c_str(),
                           5+79*(i%3),55+69*(i/3),72,event);
         lv_obj_set_height(tile,63);
+        lv_obj_clear_flag(tile,LV_OBJ_FLAG_CLICKABLE);
     }
     if(photos_.empty())text("Снимков пока нет",8,86,224);
     button("back","Назад",5,194,66,event);
     const bool newest=newer_pages_.empty();
     auto* middle=button(newest?"latest":"newer",newest?"Последнее":"Новее",81,194,83,event);
-    if(newest && photos_.empty())lv_obj_add_state(middle,LV_STATE_DISABLED);
+    if(newest)lv_obj_clear_flag(middle,LV_OBJ_FLAG_CLICKABLE);
     auto* older=button("older","Ещё",174,194,61,event);
     if(!has_older_)lv_obj_add_state(older,LV_STATE_DISABLED);
+    for(std::size_t i=0;i<photos_.size();++i)load_tile(i,true);
 }
-// Decode one original at a time, after the list and its touch targets are visible.
-// Keep only the six downsampled RGB565 tiles alive for LVGL's image descriptors.
-void DeviceUi::load_tile() {
-    if(tile_cursor_>=photos_.size())return;
+void DeviceUi::gallery_tick(bool allowed) {
+    if(screen_!=UiScreen::Gallery)return;
+    if(backend_.capture_busy()||backend_.transfer_active()){
+        backend_.cancel_tile();quiet_=lv_tick_get();return;
+    }
+    if(grid_revision_!=backend_.gallery_revision()){
+        before_=1000000;newer_pages_.clear();show(UiScreen::Gallery);return;
+    }
+    if(!allowed){
+        backend_.cancel_tile();quiet_=lv_tick_get();return;
+    }
     auto* pointer=lv_indev_get_next(nullptr);
-    if(pointer && pointer->proc.state==LV_INDEV_STATE_PRESSED)return;
-    const auto i=tile_cursor_++;
+    if(pointer && pointer->proc.state==LV_INDEV_STATE_PRESSED){
+        backend_.cancel_tile();
+        HW_LCD(if(lcdtrace::r.kind=='G')++lcdtrace::r.held;)
+        quiet_=lv_tick_get();
+        return;
+    }
+    while(tile_cursor_<photos_.size()&&descriptors_[tile_cursor_].data)++tile_cursor_;
+    if(tile_cursor_<photos_.size()){
+        if(load_tile(tile_cursor_,false)){++tile_cursor_;quiet_=lv_tick_get();}
+    }else if(!photos_.empty()&&lv_tick_elaps(quiet_)>=350){
+        backend_.warm_page(has_older_?photos_.back().id:0,newer_pages_.empty()?0:newer_pages_.back());
+    }
+}
+bool DeviceUi::load_tile(std::size_t i,bool lookup) {
     const auto id=photos_[i].id;
     auto* tile=control(("photo:"+std::to_string(id)).c_str());
-    if(!tile)return;
+    if(!tile)return true;
     auto* label=lv_obj_get_child(tile,0);
-    auto source=backend_.thumbnail(id);
-    if(source.width<=0 || source.height<=0 || source.width>640 || source.height>640 ||
-       source.pixels.size()!=std::size_t(source.width*source.height)){
-        lv_label_set_text(label,"Ошибка");return;
-    }
     auto& target=tiles_[i];
-    // Center crop for the grid only. Full view and copies retain every edge.
     const int w=66,h=57;
-    const auto cw=std::max(1,std::min(source.width,source.height*w/h));
-    const auto ch=std::max(1,std::min(source.height,source.width*h/w));
-    target.width=w;target.height=h;target.pixels.resize(w*h);
-    for(int y=0;y<h;++y)for(int x=0;x<w;++x){
-        auto sx=(source.width-cw)/2+x*cw/w;
-        auto sy=(source.height-ch)/2+y*ch/h;
-        target.pixels[y*w+x]=source.pixels[sy*source.width+sx];
+    if(!target)target.reset(new(std::nothrow) uint16_t[w*h]);
+    if(!target&&lookup)return false;
+    auto result=target?backend_.grid_tile(id,target.get(),lookup):TileResult::Error;
+    if(result==TileResult::Miss||result==TileResult::Pending)return false;
+    HW_LCD(lcdtrace::Thumbnail traceThumb;)
+    HW_LCD(if(lcdtrace::current)lcdtrace::current->hit=lookup;)
+    if(result==TileResult::Legacy){
+        auto source=backend_.thumbnail(id);
+        if(source.width<=0||source.height<=0||source.width>640||source.height>640||
+           source.pixels.size()!=std::size_t(source.width*source.height))result=TileResult::Error;
+        else {
+            const auto cw=std::max(1,std::min(source.width,source.height*w/h));
+            const auto ch=std::max(1,std::min(source.height,source.width*h/w));
+            for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+                auto sx=(source.width-cw)/2+x*cw/w;
+                auto sy=(source.height-ch)/2+y*ch/h;
+                target[y*w+x]=source.pixels[sy*source.width+sx];
+            }
+        }
     }
+    if(result==TileResult::Error){lv_label_set_text(label,"Ошибка");return true;}
     auto& d=descriptors_[i];d={};
     d.header.cf=LV_IMG_CF_TRUE_COLOR;d.header.w=w;d.header.h=h;
-    d.data_size=target.pixels.size()*2;
-    d.data=reinterpret_cast<const uint8_t*>(target.pixels.data());
+    d.data_size=w*h*2;
+    d.data=reinterpret_cast<const uint8_t*>(target.get());
     auto* image=lv_img_create(tile);
     lv_img_set_src(image,&d);lv_obj_center(image);
     lv_obj_clear_flag(image,LV_OBJ_FLAG_CLICKABLE);
+    // Input runs on the same task, after the synchronous full-frame flush.
+    lv_obj_add_event_cb(image,[](lv_event_t* e){
+        auto* parent=lv_obj_get_parent(lv_event_get_target(e));
+        lv_obj_add_flag(parent,LV_OBJ_FLAG_CLICKABLE);
+        if(auto* latest=static_cast<lv_obj_t*>(lv_event_get_user_data(e)))
+            lv_obj_add_flag(latest,LV_OBJ_FLAG_CLICKABLE);
+    },LV_EVENT_DRAW_POST,i?nullptr:control("latest"));
     lv_label_set_text(label,std::to_string(id).c_str());
     lv_obj_set_width(label,LV_SIZE_CONTENT);
     lv_obj_set_style_bg_color(label,lv_color_hex(ink),0);
@@ -299,6 +346,8 @@ void DeviceUi::load_tile() {
     lv_obj_set_style_pad_hor(label,3,0);
     lv_obj_align(label,LV_ALIGN_BOTTOM_LEFT,2,-2);
     lv_obj_move_foreground(label);
+    HW_LCD(if(lcdtrace::current)lcdtrace::current->ok=true;)
+    return true;
 }
 void DeviceUi::swipe(bool older) {
     auto it=std::find_if(photos_.begin(),photos_.end(),[&](const UiPhoto& p){return p.id==selected_;});
@@ -318,6 +367,7 @@ void DeviceUi::swipe(bool older) {
         if(photos_.empty()){show(UiScreen::Gallery);return;}
         selected_=older?photos_.front().id:photos_.back().id;
     }
+    viewing_edit_=false;
     show(UiScreen::Photo);
 }
 void DeviceUi::photo_pointer(lv_event_t* event) {
@@ -336,7 +386,13 @@ void DeviceUi::build_photo() {
     {
         BusyOverlay waiting(root_,"Открываем фото");
         if(!fullscreen_)refresh_storage();
-        rendered=backend_.preview(selected_,Settings{});
+        rendered=viewing_edit_?backend_.edit_frame(selected_):backend_.preview(selected_,Settings{});
+    }
+    if(viewing_edit_&&rendered.pixels.empty()){
+        viewing_edit_=false;fullscreen_=false;
+        show(UiScreen::Gallery);
+        bounded_message(root_,"Копия недоступна",85,34);
+        return;
     }
     frame(std::move(rendered),fullscreen_?0:52,fullscreen_?240:137);
     auto* area=lv_obj_create(root_);lv_obj_remove_style_all(area);
@@ -348,16 +404,22 @@ void DeviceUi::build_photo() {
     lv_obj_add_event_cb(area,photo_pointer,LV_EVENT_CLICKED,this);
     controls_.push_back({"photo_area",area});
     if(fullscreen_)return;
-    text(std::to_string(selected_).c_str(),6,63,54);
+    text(std::to_string(selected_).c_str(),6,61,54);
+    if(viewing_edit_)text("Копия",6,79,54);
     button("gallery","Назад",5,194,74,event);
-    button("fullscreen","На весь экран",83,194,74,event);
-    button("delete","Удалить",161,194,74,event);
+    if(backend_.has_edit(selected_))
+        button("variant",viewing_edit_?"Оригинал":"Копия",81,194,78,event);
+    else button("fullscreen","Экран",83,194,74,event);
+    if(backend_.can_remove_photo())button("delete","Удалить",161,194,74,event);
 }
 void DeviceUi::show(UiScreen screen) {
+    if(screen_==UiScreen::Gallery)backend_.cancel_tile();
+    HW_LCD(lcdtrace::Show traceShow(screen==UiScreen::Settings?'S':screen==UiScreen::Gallery?'G':0);)
     if(!root_) return; screen_=screen; lv_obj_clean(root_); controls_.clear(); image_=nullptr; status_=nullptr; capture_visible_=false; lv_img_cache_invalidate_src(&image_descriptor_); frame_={};
-    for(auto& d:descriptors_)lv_img_cache_invalidate_src(&d);
+    for(auto& d:descriptors_){lv_img_cache_invalidate_src(&d);d={};}
     for(auto& tile:tiles_)tile={};
-    if(screen!=UiScreen::Photo)fullscreen_=false;
+    if(screen!=UiScreen::Viewfinder)counting_=false;
+    if(screen!=UiScreen::Photo){fullscreen_=false;viewing_edit_=false;}
     if(screen==UiScreen::Viewfinder || screen==UiScreen::Gallery)selected_=0;
     power_header_=nullptr;power_usb_badge_=nullptr;power_source_=nullptr;power_bat_=nullptr;power_usb_=nullptr;power_charge_=nullptr;power_note_=nullptr;
     charge_title_=charge_source_=charge_bat_=charge_current_=charge_phase_=charge_time_=charge_note_=nullptr;
@@ -365,7 +427,7 @@ void DeviceUi::show(UiScreen screen) {
     const bool viewfinder=screen==UiScreen::Viewfinder;
     lv_obj_set_style_bg_color(root_,lv_color_hex(viewfinder||fullscreen_?ink:paper),0);
     lv_obj_set_style_text_color(root_,lv_color_hex(viewfinder||fullscreen_?paper:ink),0);
-    const char* titles[]={"US6:MYLO","Галерея","Фотография","Фильтры","Настройки","Передача","Прямой доступ к карте","Удалить снимок?","Дата для штампа","Питание","Проверка заряда"};
+    const char* titles[]={"US6:MYLO","Галерея","Фотография","Фильтры","Настройки","Передача","Прямой доступ к карте","Удалить снимок?","Таймер","Питание","Проверка заряда"};
     if(screen==UiScreen::Gallery||(screen==UiScreen::Photo&&!fullscreen_)){
         auto* label=lv_label_create(root_);
         lv_obj_set_pos(label,6,2);lv_obj_set_width(label,228);
@@ -407,10 +469,31 @@ void DeviceUi::show(UiScreen screen) {
         text(settings_.date_stamp?"Дата: вкл":"Дата: выкл",125,47,110);
         text(("Фильтр: "+std::string(filter_name(settings_.filter))).c_str(),6,67,228);
         button("mute",sound_status(settings_),5,94,110,event);
-        button("clock","Задать дату",125,94,110,event);
+        auto sd=backend_.storage_info();
+        if(sd.state==StorageState::Ready){
+            std::snprintf(b,sizeof b,"SD %llu МБ",static_cast<unsigned long long>(sd.free_bytes/1000000));
+            text(b,143,5,96);
+        }else text(sd.state==StorageState::Missing?"\u041d\u0435\u0442 SD":sd.state==StorageState::Blocked?"SD заблок.":"SD --",143,5,96);
+        clock_tick_=lv_tick_get();
+        controls_.push_back({"local_clock",lv_obj_get_child(root_,0)});
+        update_clock();
+        auto timer=delay_seconds_?"Таймер "+std::to_string(delay_seconds_)+" с":std::string("Таймер");
+        button("timer",timer.c_str(),125,94,110,event);
         button("power","Питание",5,144,110,event);
         button("transfer","Передать",125,144,110,event);
-        button("back","Назад",5,194,230,event);
+        button("back","Назад",5,194,110,event);
+        auto* version=lv_label_create(root_);
+        lv_obj_set_width(version,110);
+        lv_obj_set_pos(version,125,197);
+        lv_obj_set_style_text_align(version,LV_TEXT_ALIGN_CENTER,0);
+#ifdef ESP_PLATFORM
+        char build_id[9]{};
+        esp_ota_get_app_elf_sha256(build_id,sizeof build_id);
+        lv_label_set_text_fmt(version,"MYLO 1.2\n%s",build_id);
+#else
+        lv_label_set_text(version,"MYLO 1.2\nSIM");
+#endif
+        controls_.push_back({"firmware_version",version});
     }
     else if(screen==UiScreen::Power) {
         power_source_=bounded_message(root_,"",28,22); controls_.push_back({"power_source",power_source_});
@@ -480,7 +563,23 @@ void DeviceUi::show(UiScreen screen) {
         button("confirm_delete","Удалить",5,115,110,event);
         button("keep","Оставить",5,194,230,event);
     }
-    else if(screen==UiScreen::Clock) { char b[40]; std::snprintf(b,sizeof b,"%04d-%02d-%02d",year_,month_,day_); text(b,20,35,210); button("year","Год +",5,85,74,event); button("month","Мес +",83,85,74,event); button("day","День +",162,85,74,event); button("year_minus","Год -",5,132,74,event); button("month_minus","Мес -",83,132,74,event); button("day_minus","День -",162,132,74,event); button("clock_back","Назад",5,194,110,event); button("set_clock","Задать",125,194,110,event); }
+    else if(screen==UiScreen::Timer){
+        text("Запуск кнопкой спуска",6,27,228);
+        text("Ещё раз для отмены",6,45,228);
+        unsigned i=0;
+        for(unsigned seconds:{2u,3u,5u,10u,15u,30u}){
+            auto n=std::to_string(seconds);
+            auto* item=button(("delay:"+n).c_str(),(n+" с").c_str(),5+79*(i%3),77+55*(i/3),72,event);
+            if(seconds==delay_seconds_)lv_obj_set_style_bg_color(item,lv_color_hex(0xFFA4C2),0);
+            ++i;
+        }
+        button("settings","Назад",5,194,106,event);
+        button("delay:0","Выкл",128,194,107,event);
+    }
+}
+void DeviceUi::update_clock(){
+    auto now=backend_.local_clock();
+    lv_label_set_text(control("local_clock"),now.empty()?"Часы: Studio":now.c_str());
 }
 void DeviceUi::refresh_power() {
     if(!power_header_ && !power_source_) return;
@@ -495,11 +594,13 @@ void DeviceUi::refresh_power() {
     const bool percent=estimate&&power.source==PowerSource::Battery&&power.voltage_is_battery;
     if(power_header_) {
         lv_obj_set_style_text_color(power_header_,lv_color_hex((power.control_error||fault||low)?0xFFB84D:paper),0);
-        if(power.available&&power.source==PowerSource::Usb&&power.usb_charge_state==UsbChargeState::Complete&&
-           power.charge==ChargeState::Held&&!power.control_error&&!fault) {
+        const bool complete=power.available&&power.source==PowerSource::Usb&&
+            power.usb_charge_state==UsbChargeState::Complete&&power.charge==ChargeState::Held&&!power.control_error&&!fault;
+        lv_obj_set_width(power_header_,complete?160:56);
+        if(complete) {
             lv_label_set_text(power_header_,"Аккумулятор заряжен");
         }
-        else if(estimate) {
+        else if(percent) {
             std::snprintf(value,sizeof value,"~%u%%",unsigned(power.battery_percent));lv_label_set_text(power_header_,value);
         }
         else lv_label_set_text(power_header_,"--%");
@@ -604,7 +705,24 @@ void DeviceUi::refresh_charge() {
     auto* toggle=control("charge_toggle");lv_obj_clear_state(toggle,LV_STATE_DISABLED);lv_label_set_text(lv_obj_get_child(toggle,0),power.charge_test_active?"Остановить":"Начать");
 }
 void DeviceUi::refresh() {
-    if(screen_==UiScreen::Gallery)load_tile();
+    if(screen_==UiScreen::Gallery&&!backend_.gallery_loop_driven())gallery_tick();
+    if(screen_==UiScreen::Settings&&lv_tick_elaps(clock_tick_)>=1000){
+        HW_LCD(if(lcdtrace::r.kind=='S'&&!lcdtrace::r.clock)lcdtrace::r.clock=lcdtrace::now()-lcdtrace::r.click;)
+        clock_tick_=lv_tick_get();update_clock();
+    }
+    if(screen_==UiScreen::Viewfinder){
+        auto* timer=control("delay");
+        unsigned elapsed=counting_?lv_tick_elaps(countdown_start_)/1000:0;
+        if(counting_&&elapsed>=delay_seconds_){
+            cancel_timer();
+            if(!backend_.capture_busy()&&!backend_.transfer_active())backend_.capture();
+        }
+        if(delay_seconds_){
+            auto caption=std::string(counting_?"Снимок: ":"Таймер: ")+std::to_string(delay_seconds_-elapsed)+" с";
+            if(caption!=lv_label_get_text(timer))lv_label_set_text(timer,caption.c_str());
+            lv_obj_clear_flag(timer,LV_OBJ_FLAG_HIDDEN);
+        }else lv_obj_add_flag(timer,LV_OBJ_FLAG_HIDDEN);
+    }
     refresh_power();
     refresh_charge();
     const bool failed=backend_.focus_failed();
@@ -670,8 +788,25 @@ void DeviceUi::show_transfer() {
     wifi_qr_heading_=qr_network_;
     show(UiScreen::Transfer);
 }
-void DeviceUi::shutter() { if(screen_==UiScreen::Transfer || backend_.capture_busy()) return; if(screen_!=UiScreen::Viewfinder) { selected_=0; show(UiScreen::Viewfinder); return; } set_panel(false); notice_tick_=lv_tick_get(); backend_.capture(); refresh(); }
+void DeviceUi::cancel_timer(){
+    counting_=false;delay_seconds_=0;
+}
+void DeviceUi::shutter(){
+    if(screen_==UiScreen::Transfer||backend_.transfer_active()||backend_.capture_busy())return;
+    if(screen_!=UiScreen::Viewfinder){selected_=0;show(UiScreen::Viewfinder);return;}
+    set_panel(false);
+    notice_tick_=lv_tick_get();
+    if(counting_)cancel_timer();
+    else if(delay_seconds_){counting_=true;countdown_start_=lv_tick_get();}
+    else backend_.capture();
+    refresh();
+}
 void DeviceUi::action(const std::string& id) {
+    if(id=="latest"||id.rfind("photo:",0)==0){
+        auto* tile=control(id.c_str());
+        if(screen_!=UiScreen::Gallery||!tile||!lv_obj_has_flag(tile,LV_OBJ_FLAG_CLICKABLE)||
+           backend_.capture_busy()||backend_.transfer_active()||grid_revision_!=backend_.gallery_revision())return;
+    }
     if(screen_==UiScreen::DirectCard) {
         if(id=="direct_card") {bool started;{BusyOverlay waiting(root_,"Подключаем карту");started=backend_.start_transfer(true);}if(started)show_transfer();else show(UiScreen::Transfer);}
         else if(id=="back")show(UiScreen::Transfer);
@@ -679,7 +814,7 @@ void DeviceUi::action(const std::string& id) {
     }
     if(screen_==UiScreen::Transfer && id=="more_transfer") {show(UiScreen::DirectCard);return;}
     if(screen_==UiScreen::Viewfinder) {
-        if(backend_.capture_busy())return;
+        if(backend_.capture_busy()||counting_)return;
         if(id=="finder") {
             set_panel(!panel_open_);refresh();
             return;
@@ -713,6 +848,9 @@ void DeviceUi::action(const std::string& id) {
     }
     else if(id=="latest" && !photos_.empty()) {
         selected_=photos_.front().id;fullscreen_=true;show(UiScreen::Photo);
+    }
+    else if(id=="variant"&&screen_==UiScreen::Photo){
+        viewing_edit_=!viewing_edit_;show(UiScreen::Photo);
     }
     else if(id=="fullscreen") {fullscreen_=!fullscreen_;show(UiScreen::Photo);}
     else if(id.rfind("photo:",0)==0) { selected_=static_cast<uint32_t>(std::stoul(id.substr(6))); show(UiScreen::Photo); }
@@ -756,9 +894,9 @@ void DeviceUi::action(const std::string& id) {
         if(backend_.save_settings(settings_))show(UiScreen::Viewfinder);
         else {settings_=normalize_settings(backend_.settings());show(UiScreen::Filters);bounded_message(root_,"Не удалось сохранить",55,28);}
     }
-    else if(id=="delete"&&screen_==UiScreen::Photo) show(UiScreen::DeleteConfirm);
+    else if(id=="delete"&&backend_.can_remove_photo()&&screen_==UiScreen::Photo) show(UiScreen::DeleteConfirm);
     else if(id=="keep"&&screen_==UiScreen::DeleteConfirm) show(UiScreen::Photo);
-    else if(id=="confirm_delete") { bool removed; { BusyOverlay waiting(root_,"Удаляем фото"); removed=backend_.remove_photo(selected_); } if(removed) { before_=1000000;newer_pages_.clear(); show(UiScreen::Gallery); } else bounded_message(root_,backend_.status().c_str(),78,32); }
+    else if(id=="confirm_delete"&&backend_.can_remove_photo()) { bool removed; { BusyOverlay waiting(root_,"Удаляем фото"); removed=backend_.remove_photo(selected_); } if(removed) { before_=1000000;newer_pages_.clear(); show(UiScreen::Gallery); } else bounded_message(root_,backend_.status().c_str(),78,32); }
     else if(id=="transfer"&&screen_==UiScreen::Settings) show(UiScreen::Transfer);
     else if(id=="transfer") show(UiScreen::Transfer);
     else if(id=="direct_card"&&screen_==UiScreen::DirectCard) {bool started;{BusyOverlay waiting(root_,"Подключаем карту");started=backend_.start_transfer(true);}if(started)show_transfer();else show(UiScreen::Transfer);}
@@ -778,11 +916,11 @@ void DeviceUi::action(const std::string& id) {
         else {BusyOverlay waiting(root_,"Завершаем передачу");backend_.stop_transfer();settings_=normalize_settings(backend_.settings());}
         show(backend_.transfer_active()?UiScreen::Transfer:UiScreen::Settings);
     }
-    else if(id=="clock") show(UiScreen::Clock);
-    else if(id=="clock_back") show(UiScreen::Settings);
-    else if(id=="year"||id=="month"||id=="day") { if(id=="year") year_=year_==2099?2020:year_+1; if(id=="month") month_=month_%12+1; if(id=="day") day_=day_%31+1; show(UiScreen::Clock); }
-    else if(id=="year_minus"||id=="month_minus"||id=="day_minus") { if(id=="year_minus") year_=year_<=2020?2099:year_-1; if(id=="month_minus") month_=month_<=1?12:month_-1; if(id=="day_minus") day_=day_<=1?31:day_-1; show(UiScreen::Clock); }
-    else if(id=="set_clock") { char b[32]; std::snprintf(b,sizeof b,"%04d-%02d-%02d 12:00",year_,month_,day_); if(backend_.set_datetime(b)) show(UiScreen::Settings); else bounded_message(root_,"Проверьте дату",58,22); }
+    else if(id=="timer")show(UiScreen::Timer);
+    else if(screen_==UiScreen::Timer&&id.rfind("delay:",0)==0){
+        delay_seconds_=unsigned(std::stoul(id.substr(6)));
+        show(UiScreen::Viewfinder);
+    }
     else if(id=="mute"){
         settings_.muted=!settings_.muted && settings_.volume>0;
         if(!settings_.volume)settings_.volume=50;

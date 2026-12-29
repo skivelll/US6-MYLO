@@ -99,6 +99,21 @@ int main() {
         feed(monitor,battery(3500),100,9000);CHECK(monitor.warning()==BatteryWarning::None);
         monitor.update(battery(3500),10100);CHECK(monitor.warning()==BatteryWarning::Low);
     });
+    test("owner observation voltage percent does not bypass low warning debounce",[]{
+        BatteryMonitor monitor;
+        // The generic voltage curve rounds this voltage to the 5% display step.
+        monitor.update(battery(3504),0);
+        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==5);
+        CHECK(monitor.warning()==BatteryWarning::None);
+        // 3504 mV is above the warning threshold even though it rounds to 5%.
+        feed(monitor,battery(3504),1000,12000);
+        CHECK(monitor.warning()==BatteryWarning::None);
+        // At/below the actual threshold, the warning is asserted after 10 s.
+        feed(monitor,battery(3500),14000,9000);
+        CHECK(monitor.warning()==BatteryWarning::None);
+        monitor.update(battery(3500),24000);
+        CHECK(monitor.warning()==BatteryWarning::Low);
+    });
     test("battery_short_dip_and_middle_band_cancel_pending_warning",[]{
         BatteryMonitor monitor;feed(monitor,battery(3490),0,9000);
         monitor.update(battery(3501),10000);feed(monitor,battery(3490),11000,9000);

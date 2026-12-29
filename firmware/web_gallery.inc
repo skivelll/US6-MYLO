@@ -10,6 +10,20 @@ extern const char splash_start[] asm("_binary_web_splash_js_start");
 extern const char splash_end[] asm("_binary_web_splash_js_end");
 extern const char sounds_start[] asm("_binary_web_sounds_js_start");
 extern const char sounds_end[] asm("_binary_web_sounds_js_end");
+#if MYLO_DIAGNOSTICS
+extern const char debugging_mobile_html_start[] asm("_binary_web_debugging_mobile_html_start");
+extern const char debugging_mobile_html_end[] asm("_binary_web_debugging_mobile_html_end");
+extern const char debugging_mobile_js_start[] asm("_binary_web_debugging_mobile_js_start");
+extern const char debugging_mobile_js_end[] asm("_binary_web_debugging_mobile_js_end");
+extern const char debugging_mobile_adapter_start[] asm("_binary_web_debugging_mobile_adapter_js_start");
+extern const char debugging_mobile_adapter_end[] asm("_binary_web_debugging_mobile_adapter_js_end");
+extern const char debugging_mobile_css_start[] asm("_binary_web_debugging_mobile_css_start");
+extern const char debugging_mobile_css_end[] asm("_binary_web_debugging_mobile_css_end");
+extern const char debugging_mobile_fetch_adapter_start[] asm("_binary_web_debugging_mobile_fetch_adapter_js_start");
+extern const char debugging_mobile_fetch_adapter_end[] asm("_binary_web_debugging_mobile_fetch_adapter_js_end");
+extern const char debugging_mobile_bootstrap_start[] asm("_binary_web_debugging_mobile_bootstrap_js_start");
+extern const char debugging_mobile_bootstrap_end[] asm("_binary_web_debugging_mobile_bootstrap_js_end");
+#endif
 static uint32_t web_revision=esp_random();
 static const char* update_recipe(const cJSON* root){
     unsigned slot; Recipe value;
@@ -40,7 +54,7 @@ static String settings_json(bool legacy=false) {
     return String(data);
 }
 static void web_error(int code,const char* why){
-    server.send(code,"application/json",String("{\"error\":\"")+why+"\"}");
+    server.send(code,"application/json; charset=utf-8",String("{\"error\":\"")+why+"\"}");
 }
 static bool parse_pc_settings(const cJSON* root,Settings& next){
     if(!cJSON_IsObject(root))return false;
@@ -126,6 +140,32 @@ static void serve_gallery(){
         web_error(404,"Сеанс недоступен");return;
     }
     auto path=server.uri().substring(web_prefix.length());
+#if MYLO_DIAGNOSTICS
+    if(path=="debugging-mobile"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"text/html; charset=utf-8",debugging_mobile_html_start,debugging_mobile_html_end-debugging_mobile_html_start);return;
+    }
+    if(path=="debugging-mobile.js"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"application/javascript",debugging_mobile_js_start,debugging_mobile_js_end-debugging_mobile_js_start);return;
+    }
+    if(path=="debugging-mobile-adapter.js"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"application/javascript",debugging_mobile_adapter_start,debugging_mobile_adapter_end-debugging_mobile_adapter_start);return;
+    }
+    if(path=="debugging-mobile-fetch-adapter.js"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"application/javascript",debugging_mobile_fetch_adapter_start,debugging_mobile_fetch_adapter_end-debugging_mobile_fetch_adapter_start);return;
+    }
+    if(path=="debugging-mobile-bootstrap.js"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"application/javascript",debugging_mobile_bootstrap_start,debugging_mobile_bootstrap_end-debugging_mobile_bootstrap_start);return;
+    }
+    if(path=="debugging-mobile.css"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"text/css",debugging_mobile_css_start,debugging_mobile_css_end-debugging_mobile_css_start);return;
+    }
+#endif
     if(path=="api/recipe"&&server.method()==HTTP_PUT){
         if(server.header("If-Match")!=String("\"")+String(web_revision)+"\""){
             web_error(409,"Обновите список фильтров");return;
@@ -162,36 +202,10 @@ static void serve_gallery(){
         cJSON_Delete(root);return;
     }
     if(path.startsWith("api/edit/")&&server.method()==HTTP_PUT){
-        if(!server.hasArg("plain")){web_error(400,"JPEG не передан");return;}
-        String id=path.substring(9);if(id.length()!=11||!id.startsWith("MYLO_")){web_error(400,"Снимок недоступен");return;}
-        uint32_t number=0;for(int i=5;i<11;++i){if(id[i]<'0'||id[i]>'9'){web_error(400,"Снимок недоступен");return;}number=number*10+id[i]-'0';}
-        if(!number||!sd_ok||transfer_mode!=Transfer::Wifi){web_error(409,"Снимок недоступен");return;}
-        String original=photo_path(number),base=original;base.remove(base.length()-4);
-        String dest=base+"_EDIT_0001.JPG",temporary=dest+".TMP",staged=base+"_EDIT_0000.JPG",backup=base+"_EDIT_9999.JPG";
-         const String encoded=server.arg("plain");
-         constexpr size_t max_jpeg=16*1024*1024;
-         if(encoded.length()>4*((max_jpeg+2)/3)){web_error(413,"Слишком большой JPEG");return;}
-         const auto* text=reinterpret_cast<const uint8_t*>(encoded.c_str());
-         size_t length=0;
-         if(mbedtls_base64_decode(nullptr,0,&length,text,encoded.length())!=MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL||length<4||length>max_jpeg){web_error(400,"JPEG недействителен");return;}
-         std::unique_ptr<uint8_t,decltype(&free)> payload(static_cast<uint8_t*>(ps_malloc(length)),free);
-         if(!payload){web_error(503,"Недостаточно памяти");return;}
-         if(mbedtls_base64_decode(payload.get(),length,&length,text,encoded.length())!=0||
-             payload.get()[0]!=0xff||payload.get()[1]!=0xd8||payload.get()[length-2]!=0xff||payload.get()[length-1]!=0xd9){web_error(400,"JPEG недействителен");return;}
-        BusLock lock;if(!card.exists(original)||card.exists(temporary)||card.exists(staged)||card.exists(backup)){web_error(409,"Не удалось заменить обработанное фото");return;}
-        File output=card.open(temporary,FILE_WRITE);if(!output){web_error(503,"Ошибка записи");return;}
-         bool ok=output.write(payload.get(),length)==length;output.flush();output.close();
-        if(!ok||!card.rename(temporary.c_str(),staged.c_str())){card.remove(temporary.c_str());web_error(503,"Ошибка записи");return;}
-        const bool had_current=card.exists(dest);
-        if(had_current&&!card.rename(dest.c_str(),backup.c_str())){card.remove(staged.c_str());web_error(503,"Ошибка замены");return;}
-        if(!card.rename(staged.c_str(),dest.c_str())){if(had_current)card.rename(backup.c_str(),dest.c_str());card.remove(staged.c_str());web_error(503,"Ошибка замены");return;}
-        String expected=dest.substring(dest.lastIndexOf('/')+1);File dir=card.open("/DCIM/100MYLO");
-        if(dir&&dir.isDirectory())for(File file=dir.openNextFile();file;file=dir.openNextFile()){
-            String old=file.name();old=old.substring(old.lastIndexOf('/')+1);auto ref=parse_photo_filename(old.c_str());
-            if(ref&&ref->number==number&&ref->edit&&old!=expected){file.close();card.remove((String("/DCIM/100MYLO/")+old).c_str());}
-        }
-        if(had_current)card.remove(backup.c_str());
-        server.send(204);return;
+        web_error(409,"UPGRADE_REQUIRED");return;
+    }
+    if(path=="api/photo_caps"&&server.method()==HTTP_GET){
+        server.send(200,"application/json",R"({"photo_mutations":0})");return;
     }
     if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
     if(path=="")server.send_P(200,"text/html; charset=utf-8",html_start,html_end-html_start);

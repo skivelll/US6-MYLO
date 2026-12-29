@@ -1,0 +1,25 @@
+case_id,step_id,evidence,fixture_or_action,expected_status,host_result,limitation
+M01,site.available,browser,synthetic discovery available,passed,PASS,does not prove real camera site or Wi-Fi
+M02,api.available,browser,synthetic idle state,passed,PASS,does not contact product API
+M03,catalog.read,browser,three-item synthetic catalog,passed,PASS,no real media listing
+M04,gallery.large,browser,synthetic multi-item catalog,passed,PASS,no device gallery rendering
+M05,thumbnails.read,browser,synthetic thumbnail metadata,passed,PASS,no JPEG decode or device thumbnail endpoint
+M06,original.read,browser,synthetic original metadata,passed,PASS,no camera original bytes
+M07,processed.read,browser,synthetic processed metadata,passed,PASS,no edit or processing endpoint
+M08,requests.sequential,browser,sequential synthetic thumbnail reads,passed,PASS,no transport concurrency proof
+M09,integrity.read,browser,fixture contains metadata without image bytes,passed,PASS,availability step passes with checked=false; no production digest claimed
+M10,speed.read,browser,elapsed time around synthetic catalog read,passed,PASS,host synthetic timing is not device throughput
+M11,request.retry,browser,synthetic recovered second attempt,passed,PASS,no real HTTP retry behavior
+M12,reconnect.synthetic,browser,connects on bounded attempt 2,passed,PASS,no physical Wi-Fi reconnect
+M13,presets.read,browser,synthetic preset list,passed,PASS,no recipe storage proof
+M14,rotation.read,browser,synthetic rotations 0/90/180/270,passed,PASS,no image transform proof
+M15,settings.read,browser,synthetic immutable settings,passed,PASS,no settings API access
+M16,touch.manual,browser,owner confirms touch-target instruction,manual_required then passed,HOST TESTED,visual confirmation requires a real phone
+M17,ios.download.manual,hardware,hardware-only manual action,blocked,HOST TESTED AS BLOCKED,browser runner blocks before prompting; no iPhone or iOS download tested
+M18,safari.reconnect.manual,hardware,hardware-only manual action,blocked,HOST TESTED AS BLOCKED,browser runner blocks before prompting; no camera network or Safari session tested
+M19,diagnostic.gate,browser,build flag and development-only query gate,passed,PASS,product route wiring remains unimplemented
+M20,timeout,browser,non-resolving adapter exceeds finite deadline,timed_out,PASS,non-cooperative call retains resource lease until it settles
+M21,stop.resource,browser,stop during in-flight adapter request,cancelled,PASS,adapter call must settle before lease release
+M22,retry.history,browser,failed catalog read then successful retry,passed,PASS,only synthetic adapter
+M23,report.export,browser,local JSON and TXT generation,passed,PASS,no production diagnostic data
+M24,report.redaction,browser,secret-like names and values,passed,PASS,redaction is defense in depth

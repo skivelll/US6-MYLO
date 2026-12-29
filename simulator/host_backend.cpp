@@ -252,6 +252,28 @@ public:
         clock_=value;clock_start_=std::chrono::steady_clock::now();status_="Дата установлена";return true;
     }
     bool date_time_valid() override {return clock_.has_value();}
+    std::string local_clock() override {
+        if(!clock_)return {};
+        const auto elapsed=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now()-clock_start_).count();
+        const std::time_t now=*clock_+elapsed;
+        std::tm local{};
+#ifdef _WIN32
+        if(localtime_s(&local,&now))return {};
+#else
+        if(!localtime_r(&now,&local))return {};
+#endif
+        char text[24]{};
+        return std::strftime(text,sizeof(text),"%d.%m.%Y %H:%M",&local)?text:std::string{};
+    }
+    bool has_edit(std::uint32_t id) override {
+        return !transfer_active()&&gallery_.has_edit(id);
+    }
+    UiFrame edit_frame(std::uint32_t id) override {
+        if(transfer_active())return {};
+        auto result=gallery_.edit_frame(id);
+        if(!result){status_="Копия недоступна";return {};}
+        return {std::move(result.image.pixels),result.image.width,result.image.height};
+    }
     bool has_shoot_date(std::uint32_t id) override {
         return transfer_.camera_access()&&id&&id<=999999&&read_date(id).has_value();
     }

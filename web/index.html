@@ -5,12 +5,40 @@
 <title>US6:MYLO · Фотостудия</title>
 <link rel="stylesheet" href="style.css"><script defer src="sounds.js"></script><script defer src="app.js"></script>
 <script defer src="splash.js"></script></head><body>
+<dialog id="healthDialog" aria-labelledby="healthTitle">
+ <div class="bar"><h2 id="healthTitle">Состояние камеры</h2><button id="healthClose" aria-label="Закрыть диагностику">×</button></div>
+ <div id="healthSource" role="status"></div>
+ <div id="healthGroups"></div>
+ <p id="healthNote"></p>
+ <div class="row"><button id="healthRefresh">Обновить</button><button class="hot" id="healthSave">Выгрузить отчёт</button></div>
+ <small>JSON без фотографий, имён файлов и путей к папкам.</small>
+</dialog>
+<dialog id="sdDialog" aria-labelledby="sdTitle">
+ <div class="bar"><h2 id="sdTitle">Снимки на карте SD</h2><button id="sdClose" aria-label="Закрыть список SD">×</button></div>
+ <p>Это карта камеры, не локальная библиотека Studio. Импортированные на ПК копии здесь не удаляются.</p>
+ <p id="sdMessage" role="status" aria-live="polite"></p>
+ <button id="sdRefresh" type="button">Обновить список SD</button>
+ <ol id="sdRows"></ol><div id="sdTarget"></div>
+</dialog>
 <header><div class="bar">
 <h1><svg width="39" height="34" viewBox="0 0 35 30" aria-hidden="true"><path d="M2 3H6V6H10V9H25V6H29V3H33V24H30V27H26V29H9V27H5V24H2Z" fill="currentColor"/><path stroke="#fff8ed" stroke-width="3" d="M10 13V19M25 13V19M16 22H19"/></svg>US6<span>:</span>MYLO</h1>
 <small id="connection" role="status">Подключение…</small>
-<button id="reload">Обновить</button><button hidden id="close">Выйти</button>
-</div><nav><button data-page="gallery">Галерея</button><button data-page="editor">Редактор</button><button data-page="library">Фильтры</button><button data-page="settings">Настройки</button><button data-page="device">Камера</button><button data-page="personal">Стиль</button></nav></header>
-<main>
+<button id="libraryUpdate" class="hot" hidden disabled title="Подключить камеру и импортировать снимки в библиотеку ПК">Обновить данные</button><button id="reload">Обновить список</button><button hidden id="close">Выйти</button>
+</div><div id="stateActivity" class="studioActivity" hidden><progress id="stateProgress" aria-label="Чтение списка" hidden></progress><span id="stateActivityStatus" role="status" aria-live="polite"></span></div><div id="libraryActivity" class="studioActivity" hidden><progress id="libraryProgress" aria-label="Обновление библиотеки" hidden></progress><span id="libraryActivityStatus" role="status" aria-live="polite"></span><button hidden id="libraryCancel">Отменить актуализацию</button></div><nav aria-label="Основная навигация"><button data-page="gallery">Фото</button><button data-page="settings">Камера</button><button data-page="device">Хранилище</button><button data-demo-only data-page="update">Демо</button><button data-page="more" id="moreNav">Ещё</button></nav><nav id="desktopNav" aria-label="Инструменты Studio"><button data-page="gallery">Галерея</button><button data-page="editor">Редактор</button><button data-page="library">Фильтры</button><button data-page="settings">Настройки</button><button data-page="device">Хранилище</button><button data-demo-only data-page="update">Демо</button></nav></header>
+<dialog id="batchDeleteDialog" aria-labelledby="batchDeleteTitle">
+ <div class="bar"><h2 id="batchDeleteTitle">Удаление снимков с SD и ПК</h2><button id="batchDeleteClose" aria-label="Закрыть удаление">×</button></div>
+ <p id="batchDeleteStatus" role="status" aria-live="polite"></p><progress id="batchDeleteProgress" aria-label="Удаление снимков" hidden></progress>
+ <ol id="batchDeleteList"></ol>
+ <label id="batchDeleteConsent" hidden><input type="checkbox" id="batchDeleteConfirmCheck"> <span id="batchDeleteConsentText">Подтверждаю удаление указанных снимков с SD и ПК.</span></label>
+ <div class="row"><button id="batchDeleteCheck" hidden>Проверить квитанцию SD</button><button id="batchDeleteResume" class="sd-danger" hidden disabled>Удалить только локальную копию</button><button id="batchDeleteConfirm" class="sd-danger" hidden disabled>Удалить отмеченные</button></div>
+</dialog>
+<dialog id="putDialog" aria-labelledby="putTitle">
+ <div class="bar"><h2 id="putTitle">Сохранить обработку на камеру</h2><button id="putClose" aria-label="Свернуть окно записи EDIT">×</button></div>
+ <p id="putSummary"></p><p id="putStatus" role="status" aria-live="polite"></p><progress id="putProgress" aria-label="Передача обработки по USB" hidden></progress>
+ <label id="putConsent" hidden><input type="checkbox" id="putConfirmCheck"> <span id="putConsentText">Подтверждаю запись указанной обработки на камеру.</span></label>
+ <div class="row"><button id="putCheck" hidden>Проверить квитанцию записи</button><button id="putConfirm" class="hot" hidden disabled>Сохранить на камеру</button></div>
+</dialog>
+<main><details id="putQueuePanel" class="putQueue" hidden open><summary>Очередь на камеру <span id="putQueueSummary" role="status" aria-live="polite"></span></summary><div class="row"><progress id="putQueueProgress" aria-label="Общий прогресс очереди"></progress><span id="putQueueBytes"></span><button id="putQueueResume" hidden disabled>Продолжить очередь</button></div><p id="putQueueReason" class="hint" role="status" hidden></p><ol id="putQueueList"></ol><small>Можно продолжать обработку других кадров. Передача идёт по одному снимку; вкладку можно закрыть, Studio должна оставаться запущенной.</small></details><div id="putNotice" class="studioActivity" hidden><span id="putNoticeText" role="status"></span><button id="putRecovery">Разобрать результат записи</button></div><div id="batchDeleteNotice" class="studioActivity" hidden><span id="batchDeleteNoticeText" role="status"></span><button id="batchDeleteRecovery">Разобрать результат удаления</button></div>
 <input hidden type="file" accept="image/jpeg,image/png,image/webp" multiple id="file">
 <p hidden id="notice" role="alert"></p>
 <div class="row" id="progress" hidden><progress aria-label="Обработка файлов"></progress><span role="status"></span><button id="abort">Отменить</button></div>
@@ -19,15 +47,15 @@
 <button class="hot local">＋ Открыть файлы</button></div>
 <div class="bar tools">
 <select id="show" aria-label="Какие снимки показать"><option value="all">Все снимки</option><option value="original">Оригиналы</option><option value="edit">Копии</option><option value="star">★ Избранное</option><option value="local">С компьютера</option></select>
-<select id="sort" aria-label="Сортировка"><option value="new" selected>Новые сначала</option><option value="source">По имени</option><option value="old">Старые сначала</option><option value="size">По размеру</option></select>
- <button id="all" disabled>Выбрать все</button><button id="process" disabled>Обработать</button><button disabled id="batch">Скачать ZIP</button><button disabled id="share">Поделиться</button></div>
-<p id="partial" hidden></p>
+<select id="sort" aria-label="Сортировка"><option value="new" selected>По номеру ↓</option><option value="source">По имени</option><option value="old">По номеру ↑</option><option value="size">По размеру</option></select>
+<label class="ordinal-toggle" id="ordinalControl" hidden><input type="checkbox" id="ordinalNumbers"> Порядковые номера</label><button id="all" disabled>Выбрать все</button><button id="process" disabled>Обработать</button><button disabled id="batch">Скачать ZIP</button><button disabled id="share">Поделиться</button><button id="deleteSelected" class="sd-danger" hidden disabled>Удалить отмеченные</button></div>
+<small id="batchDeleteHint" hidden class="hint"></small><p id="partial" hidden></p>
 <div id="photos"></div>
 <p id="empty">Читаем список фотографий…</p>
 <small class="hint">Перетащите JPEG, PNG или WebP сюда. Файлы остаются на этом устройстве.</small>
 </section>
 <section hidden id="editor">
-<div class="bar"><button data-page="gallery">← Фото</button><strong id="filename"></strong><button class="local">＋ Открыть</button><button id="original">Оригинал ↓</button></div>
+<div class="bar"><button data-page="gallery">← Фото</button><strong id="filename"></strong><button class="local">＋ Открыть</button><button id="savePhoto" disabled>Скачать фото ↓</button><button id="original">Оригинал без поворота ↓</button></div>
 <div class="columns">
 <div class="stage">
 <div class="viewer" id="viewer"><canvas id="preview"></canvas><span role="status" id="loading"></span>
@@ -44,23 +72,8 @@
 </div>
 <div class="panel">
 <label>Фильтр<select id="recipe"></select></label>
-<div id="tabs" class="row"><button data-tool="color" aria-pressed="true">Цвет</button><button data-tool="geometry">Кадр</button><button data-tool="details">Эффекты</button><button data-tool="curve">Кривые</button><button data-tool="imprint">Дата</button></div>
+<div id="tabs" class="row"><button data-tool="color" aria-pressed="true">Цвет</button><button data-tool="geometry">Кадр</button><button data-tool="details">Эффекты</button><button data-tool="curve">Кривые</button></div>
 <div class="tuning">
-<div id="imprint" hidden>
-<label>Источник<select id="dateSource"><option value="shot">Дата съёмки</option><option value="manual">Вручную</option></select></label>
-<div id="manualFields" hidden><label>Дата<input type="date" id="manualDay" min="0001-01-01" max="9999-12-31"></label></div>
-<label>Добавить время<input id="withTime" type="checkbox"></label>
-<label id="clockField" hidden>Время<input type="time" id="manualClock"></label>
-<small id="dateHint" role="status"></small>
-<div class="row" id="dateChoice"><button id="typeDay">Ввести дату</button><button id="skipDay">Без даты</button></div>
-<label>Стиль<select id="stampStyle"></select></label>
-<label>Шрифт<select id="face"><option value="led">Сегментный</option><option value="pixel">Матричный</option><option value="mono">Моно</option></select></label>
-<label>Формат<select id="pattern"><option>DD.MM.YYYY</option><option>YYYY/MM/DD</option><option>'YY MM DD</option><option>MM-DD-YY</option><option>DD MM 'YY</option></select></label>
-<label>Расположение<select id="corner"><option value="br">Справа внизу</option><option value="bl">Слева внизу</option><option value="tr">Справа вверху</option><option value="tl">Слева вверху</option></select></label>
-<label>Цвет<input type="color" id="inkDate"></label>
-<div id="stampRanges"></div>
-<div class="row"><button id="keepStyle">Сохранить стиль</button><button id="dropStyle">Удалить</button></div>
-</div>
 <div id="color"><div id="sliders"></div></div>
 <div id="geometry" hidden>
 <div class="row"><button id="half">180°</button><button id="flipX">Отразить ↔</button><button id="flipY">Отразить ↕</button></div>
@@ -79,40 +92,53 @@
 <hr>
 <label>Размер<select id="resolution"></select></label>
 <label>Качество JPEG<output></output><input type="range" id="quality" min="30" max="100" value="94"></label>
-<label><span id="stampLabel">Дата съёмки</span><input type="checkbox" id="stamp"></label>
-<button id="stampShortcut" hidden>Ввести дату вручную</button>
 <small id="outputSize"></small>
-<button class="hot wide" id="download" disabled>Скачать копию ↓</button>
+<button class="hot wide" id="download" disabled hidden>Сохранить обработку</button>
+<button class="wide" id="saveCamera" disabled hidden>Сохранить на камеру</button><small id="writebackHint" class="hint" hidden></small>
+<button class="wide" id="downloadFile" disabled>Скачать обработанную копию ↓</button>
 <button id="renderBatch" class="wide" hidden>Скачать копии в ZIP</button>
 </div>
 </div></section>
+<section hidden id="more"><h2>Ещё в MYLO Studio</h2><div class="panel"><button data-page="library">Фильтры и рецепты</button><button data-page="editor">Полный редактор</button><button data-demo-only data-page="update">Проверка прошивки · демо</button></div></section>
 <section hidden id="library"><div class="bar"><h2>Фильтры</h2>
 <button class="hot" id="create">＋ Создать</button></div>
 <div class="row"><button id="export">Экспорт набора</button><button id="import">Импорт JSON</button><input hidden type="file" id="load" accept=".json"><button id="restore">Восстановить заводские</button><button id="onlyStars" aria-pressed="false">★ Избранные</button></div>
 <p id="recipeInfo">Коллекция хранится в этом браузере. Переносите её через файл JSON.</p>
 <div id="cameraRecipes"></div>
 <div id="list"></div></section>
-<section hidden id="personal">
-<div class="bar"><h2>Персонализация</h2>
-<div class="row"><button id="showSplash" aria-pressed="true" aria-controls="splash">Заставка</button>
-<button id="showSounds" aria-pressed="false" aria-controls="sounds">Звук затвора</button></div></div>
-<div id="splash"></div><div hidden id="sounds"></div>
-</section>
 <section hidden id="settings"><h2>Настройки камеры</h2>
+<p id="settingsUnavailable" class="hint" role="status">Подключите камеру, чтобы изменить её настройки.</p>
 <form id="config"><fieldset class="panel" disabled>
-<h3>Перед съёмкой</h3>
-<label>Фильтр<select name="filter"></select></label><label>Шакал<select name="shakal"></select></label>
-<label>Печатать дату<input type="checkbox" name="date_stamp"></label><small id="clock"></small>
-<button type="button" id="sync" hidden>Передать время на камеру</button>
-<hr><h3>Экран и звук</h3>
+<div id="phoneSettings"><h3>Перед съёмкой</h3>
+<label>Фильтр<select name="filter"></select></label><label>Шакал<select name="shakal"></select></label><small id="shakalSize"></small>
+</div><div id="advancedSettings"><hr><h3>Экран</h3>
 <label>Яркость<output></output><input type="range" name="brightness" min="10" max="100"></label>
+<hr><h3>Звук</h3>
 <label>Громкость<output></output><input type="range" name="volume"></label>
+<label>Без звука<input type="checkbox" name="muted"></label>
+<div id="soundThemes">
 <label>Звук затвора<select name="shutter_sound"></select></label>
 <button type="button" id="preview_shutter_sound">Послушать затвор</button>
-<label>Завершение зарядки<select name="charge_sound"></select></label>
-<button type="button" id="preview_charge_sound">Послушать завершение зарядки</button>
-<label>Без звука<input type="checkbox" name="muted"></label>
-<p id="delta"></p><div class="row"><button type="button" id="cancel">Отменить</button><button id="apply" class="hot">Применить</button></div>
+<label>Звук завершения зарядки<select name="charge_sound"></select></label>
+<button type="button" id="preview_charge_sound">Послушать завершение</button>
+<p class="hint">Предпрослушивание звучит только здесь, с выбранной громкостью. Настройка звука не включает зарядку.</p>
+</div></div>
+<p id="delta" role="status"></p>
+<div class="row settings-actions"><button type="button" id="cancel">Отменить</button><button id="apply" type="submit" class="hot" disabled>Применить на камере</button></div>
 </fieldset></form></section>
-<section hidden id="device"><h2>Камера</h2><div class="panel"><h3>US6:MYLO</h3><div id="spec"></div><button class="hot" id="refresh">Обновить данные</button></div></section>
+<section hidden id="device"><h2>Хранилище</h2><div class="panel"><h3>US6:MYLO</h3><div id="spec"></div><button id="refresh">Перечитать список</button> <button id="healthOpen" hidden>Состояние камеры</button><div id="localLibrary" hidden><button id="chooseLibrary">Выбрать папку…</button><span id="libraryFolder" class="hint">Папка не выбрана</span><label id="librarySourcePicker" hidden>Источник фото<select id="librarySource"></select></label><button hidden id="sdOpen">Снимки на карте SD…</button><button id="librarySync" hidden>Синхронизировать виртуальный источник</button><button id="libraryResume" hidden>Возобновить виртуальную синхронизацию</button><button id="libraryConflicts">Разрешить конфликты</button><p id="libraryStatus" role="status"></p><div id="libraryConflictList"></div></div></div></section>
+<section hidden id="update" aria-labelledby="updateTitle">
+ <div class="update-heading"><div><h2 id="updateTitle">Обновление камеры</h2><p class="hint">Проверка локального пакета MYLO · без поиска в интернете</p></div><span class="update-badge" id="updateCameraBadge">Камера не подтверждена</span></div>
+ <div class="update-warning" role="note"><strong>Физическая установка заблокирована.</strong><br>Production: `installAllowed=false`. Виртуальная модель использует отдельные синтетические ключи, устройство и flash и не обращается к камере.</div>
+ <div class="panel update-package"><h3>Локальный файл</h3><p>Выберите файл <code>.mylo-fw</code> вручную. Он не отправляется в сеть и не устанавливается автоматически.</p>
+  <label for="firmwareFile">Пакет прошивки</label><input id="firmwareFile" type="file" accept=".mylo-fw,application/octet-stream">
+  <p id="firmwareFileInfo" class="hint" role="status">Файл не выбран</p>
+  <div class="update-summary" id="firmwareSummary" hidden></div>
+  <button class="hot" id="firmwareCheck" disabled>Проверить пакет</button>
+  <p id="firmwareCheckStatus" role="status" aria-live="polite">Сначала включите отдельный режим виртуального теста. Физическая установка недоступна.</p>
+ </div>
+ <div class="panel update-model"><h3>Виртуальное устройство</h3><p id="m08ModeStatus" role="status">Режим выключен. Физическое устройство никогда не включает его автоматически.</p><button id="m08ModeToggle">Включить виртуальный тест</button><div id="m08Device" hidden></div></div>
+ <div class="panel update-run" id="m08RunPanel" hidden><h3>Модель установки</h3><label><input type="checkbox" id="m08Consent"> Подтверждаю виртуальную установку на синтетическом устройстве</label><button class="hot" id="m08Start" disabled>Запустить виртуальную установку</button><progress id="m08Progress" max="100" value="0" hidden></progress><p id="m08RunStatus" role="status" aria-live="polite"></p></div>
+ <div class="panel"><h3>История виртуальных операций</h3><div id="m08History" role="list"></div></div>
+</section>
 </main></body></html>

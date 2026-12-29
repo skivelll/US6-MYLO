@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <esp_system.h>
+#include <cstdio>
 
 namespace mylo::board {
 namespace {
@@ -60,11 +61,11 @@ void power_tick() {
     if(status.charge_test_result!=prior) {
         prior=status.charge_test_result;
         Diagnostics.printf("CHARGE_TEST result=%u active=%d remaining_ms=%lu verified=%d hold=%d\n",unsigned(prior),status.charge_test_active,(unsigned long)status.charge_test_remaining_ms,control.verified_control(),control.hold_verified());
-        const auto& end=control.charge_test_end();
+        const auto end=control.saved_charge_end();
         static std::uint32_t logged_end=0;
         if(end.present&&end.sequence!=logged_end) {
             logged_end=end.sequence;
-            Diagnostics.printf("CHARGE_END sequence=%lu result=%u elapsed_ms=%lu valid=%d adc_fresh=%d fault_valid=%d fault_current=%02x verified_hold=%d",(unsigned long)end.sequence,unsigned(end.result),(unsigned long)end.elapsed_ms,end.registers.valid,end.registers.adc_fresh,end.registers.faults_valid,end.registers.fault_current,control.hold_verified());
+            Diagnostics.printf("CHARGE_END sequence=%lu result=%u elapsed_ms=%lu valid=%d adc_fresh=%d fault_valid=%d fault_current=%02x verified_hold=%d",(unsigned long)end.sequence,unsigned(end.result),(unsigned long)end.elapsed_ms,end.registers.valid,end.registers.adc_fresh,end.registers.faults_valid,end.registers.fault_current,end.verified_hold);
             for(const auto reg:{0x03,0x04,0x05,0x06,0x07,0x08,0x0b,0x0e,0x11,0x12,0x13})
                 Diagnostics.printf(" %02x=%02x",reg,end.registers.values[reg]);
             Diagnostics.println();
@@ -100,6 +101,29 @@ bool power_pause_usb_charge(){const bool ok=usb_charging.pause(millis());Diagnos
 bool power_resume_usb_charge(){const bool ok=usb_charging.resume(millis());Diagnostics.printf("USB_CHARGE resume ok=%d\n",ok);return ok;}
 bool power_begin_work(){return usb_charging.begin_work(millis());}
 void power_end_work(){usb_charging.end_work(millis());}
+static void log_saved_charge_end() {
+    const auto end=control.saved_charge_end();
+    if(!end.present) {
+        Diagnostics.printf("CHARGE_END_SAVED boot_id=%08lx present=0\n",(unsigned long)boot_id);
+        return;
+    }
+    const auto& r=end.registers;
+    const auto& v=r.values;
+    char line[512];
+    const int n=std::snprintf(line,sizeof line,
+        "CHARGE_END_SAVED boot_id=%08lx present=1 sequence=%lu result=%u elapsed_ms=%lu ended_ms=%lu mode=%s phase=pre_hold"
+        " valid=%d adc_fresh=%d fault_valid=%d fault_history=%02x fault_current=%02x verified_hold=%d"
+        " adc_sampled=%d adc_generation=%lu adc_age_ms=%lu"
+        " 00=%02x 02=%02x 03=%02x 04=%02x 05=%02x 06=%02x 07=%02x 08=%02x 0b=%02x 0e=%02x 0f=%02x 11=%02x 12=%02x 13=%02x 14=%02x\n",
+        (unsigned long)boot_id,(unsigned long)end.sequence,unsigned(end.result),(unsigned long)end.elapsed_ms,
+        (unsigned long)end.ended_ms,end.usb?"usb":"diagnostic",
+        r.valid,r.adc_fresh,r.faults_valid,unsigned(r.fault_history),unsigned(r.fault_current),end.verified_hold,
+        end.adc_sampled,(unsigned long)end.adc_generation,(unsigned long)end.adc_age_ms,
+        unsigned(v[0]),unsigned(v[2]),unsigned(v[3]),unsigned(v[4]),unsigned(v[5]),unsigned(v[6]),unsigned(v[7]),unsigned(v[8]),
+        unsigned(v[11]),unsigned(v[14]),unsigned(v[15]),unsigned(v[17]),unsigned(v[18]),unsigned(v[19]),unsigned(v[20]));
+    // DiagnosticBuffer accepts or drops a complete write, including the newline.
+    if(n>0 && unsigned(n)<sizeof line)Diagnostics.write(reinterpret_cast<const uint8_t*>(line),n);
+}
 void power_log_status() {
     const auto now=millis();const auto raw=control.registers(now);const auto status=power_status();
     Diagnostics.printf("POWER_RUNTIME boot_id=%08lx uptime_ms=%lu reset_reason=%u\n",static_cast<unsigned long>(boot_id),static_cast<unsigned long>(now),unsigned(esp_reset_reason()));
@@ -117,5 +141,6 @@ void power_log_status() {
     Diagnostics.println();
     if(saw_battery) Diagnostics.printf("POWER_LAST_BATTERY seen_ms_ago=%lu BAT_mV=%u SYS_mV=%u\n",
         static_cast<unsigned long>(now-last_battery_seen),last_battery.bat_mv,last_battery.system_mv);
+    log_saved_charge_end();
 }
 }

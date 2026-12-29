@@ -14,6 +14,8 @@ struct ChargeTestEnd {
     std::uint32_t elapsed_ms=0;
     PowerRegisters registers{};
     std::uint32_t sequence=0;
+    std::uint32_t ended_ms=0,adc_generation=0,adc_age_ms=0;
+    bool usb=false,verified_hold=false,adc_sampled=false;
 };
 // Unknown battery profile: inhibit charging before starting any ADC writes.
 // This is a volatile software hold, not protection when the MCU is unpowered.
@@ -38,6 +40,11 @@ public:
     bool prepare_work_hold(std::uint32_t now);
     bool charge_test_active() const {return trial_active_&&!usb_session_;}
     const ChargeTestEnd& charge_test_end() const {return trial_end_;}
+    // The archive may survive a rejected start. Only publish the latest attempt.
+    ChargeTestEnd saved_charge_end() const {
+        return end_current_ && !trial_active_ && trial_end_.result==trial_result_
+            ? trial_end_ : ChargeTestEnd{};
+    }
     bool verified_control() const {return trial_active_?trial_verified_:hold_verified_;}
     const char* error() const {return error_;}
 private:
@@ -55,6 +62,8 @@ private:
     std::array<std::uint8_t,0x15> trial_profile_{};
     ChargeTestEnd trial_end_{};
     std::uint32_t trial_end_sequence_=0;
+    std::uint32_t adc_generation_=0;
+    bool end_current_=false;
     void poll(std::uint32_t now);
     bool finish_trial(ChargeTestResult reason,std::uint32_t now);
     ChargeTestResult verify_trial();

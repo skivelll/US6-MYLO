@@ -2,6 +2,7 @@
 #include <cstdint>
 namespace mylo::board {
 enum class SleepAbort:std::uint32_t {None,CameraDeinit,PinHold};
+struct SleepDiagnostics { bool valid=false; std::uint32_t probes=0,no_usb_sleep=0,usb=0,errors=0,last_exit=0; };
 struct SleepWake {
     bool boot_wakeup=false,timer_wakeup=false,clock_valid=false,date_needs_setting=false;
     std::uint32_t sequence=0,reset_reason=0,wakeup_cause=0;
@@ -15,6 +16,7 @@ struct SleepWake {
 bool sleep_probe_usb();
 // First hardware step in setup: restore safe outputs BEFORE releasing holds.
 SleepWake sleep_restore();
+SleepDiagnostics sleep_diagnostics();
 // No peripheral teardown until this returns true; GPIO0 must be released.
 // Enables BOOT EXT0 and a10s USB probe timer; total standby current unmeasured.
 bool sleep_arm_boot();

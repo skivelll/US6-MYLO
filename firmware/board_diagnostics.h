@@ -13,6 +13,7 @@ public:
     std::size_t write(const std::uint8_t* bytes,std::size_t count) override;
     void tick();
     std::uint32_t dropped() const;
+    std::size_t availableForWrite() const;
 };
 extern DiagnosticStream Diagnostics;
 }

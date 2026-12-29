@@ -1,0 +1,24 @@
+{
+  "fixture_id": "diag-mobile-synthetic-readonly-v1",
+  "kind": "host",
+  "read_only": true,
+  "site": { "available": true },
+  "device": { "available": true, "state": "idle", "transport": "synthetic" },
+  "catalog": {
+    "count": 3,
+    "items": [
+      { "id": "MYLO_000001", "name": "MYLO_000001.JPG", "bytes": 1200 },
+      { "id": "MYLO_000002", "name": "MYLO_000002.JPG", "bytes": 1300 },
+      { "id": "MYLO_000003", "name": "MYLO_000003.JPG", "bytes": 1400 }
+    ]
+  },
+  "thumbnail": { "bytes": 240, "sha256_prefix": "synthetic-thumb-" },
+  "processed": { "extra_bytes": 40, "sha256_prefix": "synthetic-processed-" },
+  "integrity": { "algorithm": "sha256", "valid": true },
+  "presets": ["clean", "warm", "mono"],
+  "rotations": [0, 90, 180, 270],
+  "settings": { "readable": true, "mutable": false },
+  "reconnect": { "succeeds_on_attempt": 2, "max_attempts": 2 },
+  "hardware_evidence": "unavailable",
+  "destructive_capability": null
+}

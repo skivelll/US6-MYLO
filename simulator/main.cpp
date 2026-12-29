@@ -49,6 +49,10 @@ bool resume_usb_charge() override {++usb_charge_resumes;if(refuse_charge)return 
 bool start_charge_test() override {++charge_starts;if(refuse_charge)return false;power.charge_test_active=true;power.charge_test_remaining_ms=1800000;power.charge_test_result=ChargeTestResult::Running;return true;}
 bool stop_charge_test() override {++charge_stops;if(refuse_charge)return false;power.charge_test_active=false;power.charge_test_remaining_ms=0;power.charge_test_result=ChargeTestResult::UserStopped;return true;}
 void capture() override{if(!transfer) ++captures;} bool focus_failed() override{return focus;} void capture_unfocused() override{focus=false;++captures;}
+ bool has_edit(uint32_t id) override{return id==8;}
+ UiFrame edit_frame(uint32_t id) override{last_view=id;return thumbnail(id);}
+ std::string local_clock() override{return "19.12.2026 07:00";}
+ bool demo_finder=false;
  unsigned photo_count=1,last_view=0,thumb_count=0;
 std::vector<UiPhoto> photos(uint32_t before,std::size_t limit) override{
     std::vector<UiPhoto> page;
@@ -80,6 +84,7 @@ UiFrame preview(uint32_t id,const Settings& value) override{
         screenshot("build/ui_photo_loading.bmp");
     }
     last_filter=value.filter;
+    if(!id&&demo_finder)return thumbnail(8);
     if(id&&photo_count>1)return thumbnail(id);
     UiFrame f;f.width=180;f.height=240;f.pixels.assign(180*240,0x9cf3);return f;
 }
@@ -95,7 +100,14 @@ std::string wifi_qr_payload() const override{return transfer&&!usb_mode?"WIFI:T:
 std::string status() override{if(!extra_status.empty())return extra_status;return transfer?(usb_mode?"USB: подключите кабель":"Wi-Fi MYLO / test1234"):"Готово";} bool set_datetime(const std::string&) override{clock=true;return true;} bool date_time_valid() override{return clock;}
 };
 static void require(bool condition,const char* message){if(!condition){std::cerr<<"SELF-TEST FAIL: "<<message<<'\n';throw std::runtime_error(message);}}
-static void click(DeviceUi& ui,const char* id){auto* object=ui.control(id);require(object,id); lv_obj_update_layout(object); lv_area_t area;lv_obj_get_coords(object,&area);mouse_x=(area.x1+area.x2)/2;mouse_y=(area.y1+area.y2)/2;pressed=true;pump(60);pressed=false;pump(60);}
+static void click(DeviceUi& ui,const char* id){
+    auto* object=ui.control(id);require(object,id);
+    if(ui.screen()==UiScreen::Gallery&&(std::string(id)=="latest"||std::string(id).find("photo:")==0)){
+        for(int i=0;i<6&&!lv_obj_has_flag(object,LV_OBJ_FLAG_CLICKABLE);++i){ui.refresh();pump(40);}
+        require(lv_obj_has_flag(object,LV_OBJ_FLAG_CLICKABLE),"thumbnail displayed before click");
+    }
+    lv_obj_update_layout(object); lv_area_t area;lv_obj_get_coords(object,&area);mouse_x=(area.x1+area.x2)/2;mouse_y=(area.y1+area.y2)/2;pressed=true;pump(60);pressed=false;pump(60);
+}
 
 // Synthetic fixtures are exclusive to --power-demo and self-tests. The ordinary
 // HostBackend never receives these values or pretends to measure a battery.
@@ -146,11 +158,11 @@ static void storage_ui_test(DeviceUi& ui,TestBackend& backend) {
     backend.space.free_bytes=0;
     ui.show(UiScreen::Gallery);
     require(label()=="Занято   32,0 ГБ  100%\nСвободно 0 МБ  0%"&&lv_bar_get_value(ui.control("sd_free"))==0,"SD full capacity display");
-    for(auto state:{StorageState::Busy,StorageState::Missing,StorageState::Unknown}){
+    for(auto state:{StorageState::Busy,StorageState::Missing,StorageState::Blocked,StorageState::Unknown}){
         backend.space.state=state;
         ui.show(UiScreen::Gallery);
         require(lv_obj_has_flag(ui.control("sd_free"),LV_OBJ_FLAG_HIDDEN),"hide invalid capacity");
-        require(label()==(state==StorageState::Busy?"Карта SD занята":state==StorageState::Missing?"Нет карты SD":"SD: нет данных"),"SD unavailable reason");
+        require(label()==(state==StorageState::Busy?"\u041a\u0430\u0440\u0442\u0430 SD \u0437\u0430\u043d\u044f\u0442\u0430":state==StorageState::Missing?"\u041d\u0435\u0442 \u043a\u0430\u0440\u0442\u044b SD":state==StorageState::Blocked?"SD \u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043d\u0430":"SD: \u043d\u0435\u0442 \u0434\u0430\u043d\u043d\u044b\u0445"),"SD unavailable reason");
     }
     backend.space=initial;
     ui.shutter();
@@ -169,6 +181,10 @@ static void gallery_ui_test(DeviceUi& ui,TestBackend& backend) {
     click(ui,"newer");click(ui,"latest");
     require(backend.last_view==8&&!ui.control("sd_label"),"latest in full screen");
     screenshot("build/ui_camera_full.bmp");
+    click(ui,"photo_area");click(ui,"variant");
+    require(backend.last_view==8&&ui.control("variant"),"verified copy");
+    screenshot("build/ui_variant.bmp");
+    click(ui,"variant");click(ui,"photo_area");
     auto swipe=[](int start,int end){
         mouse_x=start;mouse_y=120;pressed=true;pump(60);
         mouse_x=end;pump(60);pressed=false;pump(60);
@@ -232,7 +248,7 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
       lv_area_t percent_chip_area,usb_chip_area;lv_obj_get_coords(ui.control("power_header"),&percent_chip_area);lv_obj_get_coords(ui.control("power_usb_badge"),&usb_chip_area);
       require(percent_chip_area.x1>=0&&percent_chip_area.x2<240&&usb_chip_area.x1>=0&&usb_chip_area.x2<240,"power chips stay within viewfinder width");
       require(percent_chip_area.x2<usb_chip_area.x1,"percentage and USB chips do not overlap");
-      require(lv_obj_get_width(ui.control("power_header"))>=150,"completion message has a wide header chip");
+      require(lv_obj_get_width(ui.control("power_header"))<=60,"compact power indicator leaves the image clear");
     click(ui,"finder");ui.shutter();
     require(hidden()&&backend.captures==1,"one shutter with open panel");
     backend.captures=0;
@@ -263,7 +279,7 @@ static void power_ui_test(DeviceUi& ui,TestBackend& backend) {
     backend.extra_status.clear();click(ui,"finder");
     click(ui,"settings");
     for(const char* id:{"brightness","volume","date","shakal"})require(!ui.control(id),"shooting settings are read only");
-    const char* buttons[]{"mute","clock","power","transfer","back"};
+    const char* buttons[]{"mute","timer","power","transfer","back"};
     for(std::size_t i=0;i<5;++i) {
         lv_area_t a; lv_obj_get_coords(ui.control(buttons[i]),&a);
         require(a.x1>=0&&a.x2<240&&a.y1>=24&&a.y2<240&&a.y2-a.y1+1>=40,"settings touch target bounds");
@@ -735,7 +751,41 @@ if(tests){TestBackend backend;DeviceUi ui(backend);ui.create();power_ui_test(ui,
     screenshot("build/ui_qr_token.bmp");
     ui.shutter();require(backend.captures==1,"transfer blocks shutter");
     click(ui,"stop_transfer");require(!backend.transfer&&ui.screen()==UiScreen::Settings,"stop Wi-Fi transfer");
-    click(ui,"clock");require(ui.screen()==UiScreen::Clock,"explicit clock screen");click(ui,"set_clock");require(backend.clock,"explicit clock set");require(!backend.s.date_stamp,"setting a clock does not change stamping");click(ui,"back");backend.focus=true;ui.refresh();click(ui,"unfocused");require(backend.captures==2&&!backend.focus,"explicit unfocused shot");std::cout<<"PASS LVGL pointer input: navigation, persistence, capture, preview, delete confirmation, transfer lock\n";return 0;}
+    require(!ui.control("clock")&&ui.control("local_clock"),"read-only camera time");
+    screenshot("build/ui_menu.bmp");
+    backend.demo_finder=true;
+    backend.power.available=true;backend.power.source=PowerSource::Usb;
+    backend.power.adc_valid=true;backend.power.battery_voltage_valid=true;
+    backend.power.battery_percent_valid=true;backend.power.battery_percent=72;
+    backend.power.charge=ChargeState::Held;backend.power.control_error=false;
+    for(unsigned seconds:{2u,3u,5u,10u,15u,30u}){
+        click(ui,"timer");require(ui.screen()==UiScreen::Timer,"timer menu");
+        screenshot("build/ui_timer.bmp");
+        click(ui,("delay:"+std::to_string(seconds)).c_str());
+        int prior=backend.captures;
+        ui.shutter();pump(seconds*1000-1);ui.refresh();
+        require(backend.captures==prior,"no early capture");
+        screenshot("build/ui_countdown.bmp");
+        if(seconds==3){
+            ui.shutter();pump(4000);ui.refresh();
+            require(backend.captures==prior,"IO17 cancels");
+        }else{
+            pump(1);ui.refresh();pump(500);ui.refresh();
+            require(backend.captures==prior+1,"one delayed capture");
+        }
+        ui.shutter();require(backend.captures==prior+(seconds==3?1:2),"one-shot reset");
+        click(ui,"finder");click(ui,"settings");
+    }
+    click(ui,"timer");click(ui,"delay:5");
+    int prior=backend.captures;
+    ui.shutter();ui.cancel_timer();pump(5100);ui.refresh();
+    require(backend.captures==prior,"sleep cancels timer");
+    screenshot("build/ui_m01_finder.bmp");
+    click(ui,"finder");screenshot("build/ui_m01_panel.bmp");
+    click(ui,"settings");click(ui,"timer");click(ui,"delay:0");
+    require(!backend.clock&&!backend.s.date_stamp,"timer preserves clock");
+    std::cout<<"PASS six timer delays, cancel, once and reset\n";
+    backend.captures=1;backend.focus=true;ui.refresh();click(ui,"unfocused");require(backend.captures==2&&!backend.focus,"explicit unfocused shot");std::cout<<"PASS LVGL pointer input: navigation, persistence, capture, preview, delete confirmation, transfer lock\n";return 0;}
 if(argc<3){std::cerr<<"Usage: mylo_simulator <card-directory> <source.jpg>\n       mylo_simulator --self-test\n";return 2;}
 #ifndef MYLO_UI_TEST_ONLY
 auto backend=create_backend(argv[snapshot?2:1],argv[snapshot?3:2]); DeviceUi ui(*backend);ui.create();

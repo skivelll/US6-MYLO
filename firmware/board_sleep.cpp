@@ -1,6 +1,7 @@
 #include "board_sleep.h"
 #include "board_pins.h"
 #include "board_diagnostics.h"
+#include "mylo/sleep_diagnostics.hpp"
 #include <Arduino.h>
 #include <Wire.h>
 #include <driver/gpio.h>
@@ -13,6 +14,11 @@ namespace {
 constexpr std::uint32_t magic=0x4d594c53,version=1;
 struct Retained {std::uint32_t tag,revision,flags,sequence,ir_level,check;};
 RTC_DATA_ATTR Retained retained{};
+RTC_DATA_ATTR mylo::sleepdiag::Record diagnostic_record{};
+using mylo::sleepdiag::Counters;
+using mylo::sleepdiag::Exit;
+void note_probe(Exit e) { Counters c(diagnostic_record); c.probe(e); diagnostic_record=c.record(); }
+void note_sleep_returned() { Counters c(diagnostic_record); c.sleep_returned(); diagnostic_record=c.record(); }
 // Ordinary software restart initializes .rtc.data, so abort evidence needs
 // no-init storage and is accepted only for SW reset with matching checksum.
 struct AbortRecord {std::uint32_t tag,reason,check;};
@@ -69,32 +75,42 @@ void release_holds(unsigned ir_level) {
 bool sleep_probe_usb() {
     timer_usb_confirmed=timer_button_pending=false;
     if(esp_reset_reason()!=ESP_RST_DEEPSLEEP||esp_sleep_get_wakeup_cause()!=ESP_SLEEP_WAKEUP_TIMER||!valid_retained())return false;
+    if(!mylo::sleepdiag::valid(diagnostic_record)){ Counters recovered(diagnostic_record); diagnostic_record=recovered.record(); note_probe(Exit::InvalidRecord); }
     // Keep all peripheral output holds intact until normal setup is chosen.
-    if(rtc_gpio_get_level(GPIO_NUM_0)==0){timer_button_pending=true;return false;}
-    if(!Wire.begin(IIC_SDA,IIC_SCL,100000))return false;
+    if(rtc_gpio_get_level(GPIO_NUM_0)==0){timer_button_pending=true;note_probe(Exit::Button);return false;}
+    if(!Wire.begin(IIC_SDA,IIC_SCL,100000)){note_probe(Exit::PmuReadFailed);return false;}
     Wire.setTimeOut(50);
     std::uint8_t identity=0,bus=0,status=0,config=0,timer=0;
     const bool read_ok=probe_read(0x14,identity)&&probe_read(0x11,bus)&&
         probe_read(0x0b,status)&&probe_read(0x03,config)&&probe_read(0x07,timer);
     Wire.end();
-    if(rtc_gpio_get_level(GPIO_NUM_0)==0){timer_button_pending=true;return false;}
-    if(!read_ok||(identity&0x38)!=0x08)return false;
+    if(rtc_gpio_get_level(GPIO_NUM_0)==0){timer_button_pending=true;note_probe(Exit::Button);return false;}
+    if(!read_ok){note_probe(Exit::PmuReadFailed);return false;}
+    if((identity&0x38)!=0x08){note_probe(Exit::PmuUnexpected);return false;}
     const unsigned source=status>>5;
     if((bus&0x80)&&(status&4)&&source>=1&&source<=6&&!(config&0x20)) {
-        timer_usb_confirmed=true;return true;
+        note_probe(Exit::UsbConfirmed);timer_usb_confirmed=true;return true;
     }
     // Unknown source, PMU reset or an unverified hold must be handled awake.
     // Nothing here starts an ADC, changes a profile or enables charging.
     const bool absent=!(bus&0x80)&&!(status&4)&&source==0&&!(config&0x30)&&!(timer&0x30);
-    if(!absent)return false;
+    if(!absent){note_probe(Exit::PmuUnexpected);return false;}
     if(!arm_wake_sources()) {
+        note_probe(Exit::WakeArmFailed);
         if(rtc_gpio_get_level(GPIO_NUM_0)==0)timer_button_pending=true;
         return false;
     }
     // No hold release, sequence increment, retained flag consumption or app
     // peripheral initialization on the periodic absence path.
+    note_probe(Exit::NoUsbSleep);
     esp_deep_sleep_start();
+    note_sleep_returned();
     return false;
+}
+SleepDiagnostics sleep_diagnostics() {
+    SleepDiagnostics r; r.valid=mylo::sleepdiag::valid(diagnostic_record);
+    if(r.valid){r.probes=diagnostic_record.probes;r.no_usb_sleep=diagnostic_record.no_usb_sleep;r.usb=diagnostic_record.usb;r.errors=diagnostic_record.errors;r.last_exit=diagnostic_record.last_exit;}
+    return r;
 }
 SleepWake sleep_restore() {
     SleepWake result;

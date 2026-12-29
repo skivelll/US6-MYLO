@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>MYLO · Мобильная студия</title>
+  <link rel="stylesheet" href="mobile-next.css">
+</head>
+<body>
+  <main id="mobile-next" aria-live="polite">
+    <header class="topbar"><div><p class="eyebrow">MYLO · mobile Studio</p><h1>Фотографии</h1></div><span id="connection" class="connection">Синтетика</span></header>
+    <p id="notice" class="notice" role="status"></p>
+    <section id="gallery-view" class="view" aria-labelledby="gallery-title">
+      <div class="section-heading"><div><p class="eyebrow">Библиотека</p><h2 id="gallery-title">Галерея</h2></div><button id="select-all" class="quiet">Выбрать всё</button></div>
+      <div id="gallery" class="gallery"></div>
+      <div id="selection-bar" class="selection-bar" hidden><span id="selection-count"></span><button id="download-selected" class="primary">Скачать</button><button id="delete-selected" disabled title="Удаление недоступно без mutation API">Удалить</button></div>
+    </section>
+    <section id="editor-view" class="view" hidden aria-labelledby="editor-title">
+      <div class="section-heading"><div><p class="eyebrow">Быстрое редактирование</p><h2 id="editor-title">Редактор</h2></div><button id="editor-close" class="quiet">Готово</button></div>
+      <div class="editor-card"><div class="compare"><div id="original-preview" class="preview original"><span>Оригинал</span></div><div id="result-preview" class="preview result"><span>Результат</span></div></div><p id="editor-file" class="muted"></p></div>
+      <div class="control-group"><label for="preset">Пресет</label><select id="preset"></select><div class="rotation"><button id="rotate-left" aria-label="Повернуть на 90 градусов влево">↶ 90°</button><strong id="rotation-value">0°</strong><button id="rotate-right" aria-label="Повернуть на 90 градусов вправо">↷ 90°</button></div></div>
+      <button id="save-camera" class="primary full" disabled>Сохранить результат на камеру</button>
+      <p id="save-state" class="notice" role="status" hidden></p>
+      <button id="read-back" class="full" hidden>Проверить сохранение</button>
+    </section>
+    <section id="settings-view" class="view" hidden aria-labelledby="settings-title">
+      <div class="section-heading"><div><p class="eyebrow">Локальные настройки</p><h2 id="settings-title">Ещё</h2></div></div>
+      <div class="settings-card"><label>Фильтр<select id="setting-filter"><option value="Чистый">Чистый</option><option value="Тёплый">Тёплый</option><option value="Ч/Б">Ч/Б</option></select></label><label>Размер шакала<input id="setting-shakal" type="range" min="1" max="5" value="3"><output id="shakal-value">3</output></label><label>Громкость<input id="setting-volume" type="range" min="0" max="100" value="70"><output id="volume-value">70</output></label><label class="switch"><input id="setting-mute" type="checkbox"><span>Без звука</span></label></div>
+      <div class="settings-card"><h3>Соединение</h3><p id="settings-connection" class="muted">Read-only synthetic source</p><button id="retry-connection">Повторить чтение</button></div>
+    </section>
+    <nav class="bottom-nav" aria-label="Основная навигация"><button class="nav-item active" data-view="gallery-view">▦<span>Фото</span></button><button class="nav-item" data-view="camera-view" disabled title="Камера появится при объявлении capability">◉<span>Камера</span></button><button class="nav-item" data-view="connection-view" disabled title="Связь отображается в разделе Ещё">⌁<span>Связь</span></button><button class="nav-item" data-view="settings-view">☷<span>Ещё</span></button></nav>
+  </main>
+  <script src="mobile-next-adapter.js"></script><script src="mobile-next.js"></script>
+</body>
+</html>

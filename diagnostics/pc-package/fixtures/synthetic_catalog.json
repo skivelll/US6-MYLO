@@ -1,0 +1,15 @@
+{
+  "fixture_id": "diag-synthetic-readonly-1",
+  "evidence": "host",
+  "records": [
+    {"name": "MYLO_000001.JPG", "payload": "SYNTHETIC-IMAGE-DATA-ONE", "kind": "synthetic-original"},
+    {"name": "MYLO_000002.JPG", "payload": "SYNTHETIC-IMAGE-DATA-TWO", "kind": "synthetic-original"}
+  ],
+  "policy": {
+    "safe_suite_read_only": true,
+    "hardware_evidence": false,
+    "device_access": false,
+    "deletion": false,
+    "overwrite_original": false
+  }
+}

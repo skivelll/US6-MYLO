@@ -1,0 +1,19 @@
+{
+  "branch": "opencode/mylo-studio-autonomous",
+  "head": "f570d307bc4ea7d0c258281db8dcfd8d3caa7230",
+  "product_sources_read_only": {
+    "desktop/app.py": "296e1d338d690a8951f0c6b7649b49b1c571be0f6adf2f240c8faf914b43a2c2",
+    "desktop/gallery.py": "525a54636ece2fa0bd347a28aed5be79301c159f553c77e67e0becd7b5a9b80d",
+    "desktop/serial_camera.py": "129b4d6677933a132b37eaac26b31eb17889926d28da27305c1150af04798774",
+    "desktop/usb_link.py": "96909f172043df21f5d99fed9ec01f21e422c88b67c2a696a8fa0378f7a0e958",
+    "web/app.js": "8a0d1dbc80a4fa9d8d9552a95a357bad3ea3b83923be9c3a8268fda7fd2fe76a",
+    "web/index.html": "79bf8db868dbc7f1d1151fb49446e92c3884d71d59eca49d144b99d0bca5e1f5",
+    "firmware/main.cpp": "f284b3925822bd4109742a730756b26dd77ec9336a5ecc722d2722cc9a81ff3f",
+    "include/mylo/device_ui.hpp": "fafc31c9c6a72ad9bb557a3fc5496c5b566fd027bd04f4f3beb5555b48aadd17",
+    "simulator/main.cpp": "8a6696ffafff5963706224ca6ac32b2dfb9444773939c25475bb6a7569366314",
+    "build/opencode-qa/candidate-v4-2026-12-23-qa/SHA256SUMS.txt": "82c5c61271f8175cb96fd0074883fe90bcfb8122d7d15172dd7576abf76af7a6"
+  },
+  "hardware_used": false,
+  "candidate_built": false,
+  "candidate_v4_modified": false
+}

@@ -15,6 +15,12 @@ static constexpr char legacy_hello[]="MYLO/1 READY\n";
 static bool legacy_host=false;
 static size_t greeting=0;
 static bool armed=false, quarantine=false, connected=false;
+// Software TX FIFO belongs to this PC transaction. Do not clear an active
+// frame or touch the USB stack while the board link gate is closed.
+static bool discard_tx=false;
+static void discard_pending(){
+    if(discard_tx){tud_cdc_write_clear();discard_tx=false;}
+}
 static uint32_t last_io=0;
 static uint32_t revision(){
     auto text=settings_json();
@@ -39,11 +45,59 @@ static void drain(){
     for(unsigned n=0;n<2048 && Serial.available()>0;++n)Serial.read();
 }
 static void stop(){
+    discard_tx=true;
     clear();drain();free(chunk);chunk=nullptr;
     quarantine=tud_cdc_connected();connected=false;
 }
 static void fail(const char* code){
     response=String("{\"version\":1,\"error\":\"")+code+"\"}";
+}
+// Last LVGL touch poll. Do not probe the I2C bus from a PC request.
+static uint32_t touch_at=0;
+static bool touch_seen=false,touch_ok=false;
+static void note_touch(bool ok){
+    touch_at=millis();touch_seen=true;touch_ok=ok;
+}
+static uint32_t battery_at=0;
+static uint16_t previous_mv=0;
+static int previous_percent=-1;
+static void note_battery(const PowerStatus& p){
+    if(previous_mv&&uint32_t(millis()-battery_at)>=86400000u)previous_mv=0;
+    if(!p.available||!p.adc_valid||p.control_error||!p.voltage_is_battery||
+       !p.battery_voltage_valid||p.source!=PowerSource::Battery||
+       (p.faults_valid&&p.fault_current)||p.charge==ChargeState::Fault)return;
+    previous_mv=p.bat_mv;battery_at=millis();
+    previous_percent=p.battery_percent_valid?int(p.battery_percent):-1;
+}
+static void append_health(){
+    const auto p=board::power_status();
+    const bool adc=p.available&&p.adc_valid&&!p.control_error;
+    response+=",\"health\":{\"v\":1";
+    auto flag=[](const char* key,bool value){
+        response+=key;response+=(value?"true":"false");
+    };
+    flag(",\"camera\":",camera_ok);
+    if(camera_ok)flag(",\"af\":",autofocus_ok);
+    flag(",\"audio\":",board::audio_ready());
+    if(touch_seen&&uint32_t(millis()-touch_at)<3000)flag(",\"touch\":",touch_ok);
+    flag(",\"wifi\":",WiFi.getMode()!=WIFI_OFF);
+    response+=",\"heap\":";response+=String(ESP.getFreeHeap());
+    response+=",\"psram\":";response+=String(ESP.getFreePsram());
+    response+=",\"reset\":";response+=String(unsigned(esp_reset_reason()));
+    if(adc&&p.battery_voltage_valid&&p.voltage_is_battery&&p.source==PowerSource::Battery){
+        response+=",\"bat_mv\":";response+=String(p.bat_mv);
+        if(p.battery_percent_valid){response+=",\"percent\":";response+=String(p.battery_percent);}
+    }else if(previous_mv){
+        response+=",\"last_mv\":";response+=String(previous_mv);
+        response+=",\"age_s\":";response+=String(uint32_t(millis()-battery_at)/1000);
+        if(previous_percent>=0){response+=",\"last_percent\":";response+=String(previous_percent);}
+    }
+    if(adc&&p.usb_voltage_valid){response+=",\"usb_mv\":";response+=String(p.usb_mv);}
+    if(adc&&p.charge_current_valid){response+=",\"charge_ma\":";response+=String(p.charge_ma);}
+    if(p.available&&!p.control_error){response+=",\"charge\":";response+=String(unsigned(p.usb_charge_state));}
+    const float chip=temperatureRead();
+    if(isfinite(chip)){response+=",\"chip_c\":";response+=String(chip,1);}
+    response+="}";
 }
 static void list(const cJSON* root){
     auto* off=cJSON_GetObjectItemCaseSensitive(root,"offset");
@@ -51,10 +105,11 @@ static void list(const cJSON* root){
         fail("invalid");return;
     }
     const unsigned skip=off?off->valueint:0;
-    BusLock lock;
-    StorageInfo space=sd_ok?card.space():StorageInfo{};
     response="{\"version\":1,\"mode\":\"usb\",\"can_set_clock\":true,\"folder\":false,\"sd\":";
     response+=sd_ok?"true":"false";
+    if(!skip&&!legacy_host)append_health();
+    BusLock lock;
+    StorageInfo space=sd_ok?card.space():StorageInfo{};
     response+=",\"clock_valid\":";response+=clock_set?"true":"false";
     response+=",\"revision\":";response+=String(revision());
     response+=",\"recipes\":";response+=recipes::json();
@@ -67,12 +122,18 @@ static void list(const cJSON* root){
     bool more=false;
     if(sd_ok){
         FF_DIR dir{};
-        if(card.open_album(&dir)!=FR_OK){fail("io");return;}
+        const char* album_path="/DCIM/100MYLO";
+        const auto opened=card.open_album(&dir);
+        if(card.result("pc-opendir",opened,album_path)!=FR_OK){fail("io");return;}
         FILINFO entry{};
         const auto started=millis();
         while(true){
-            if(millis()-started>4500 || f_readdir(&dir,&entry)!=FR_OK){
-                f_closedir(&dir);fail("io");return;
+            if(millis()-started>4500){
+                const auto closed=f_closedir(&dir);card.result("pc-closedir",closed,album_path);fail("io");return;
+            }
+            const auto read=f_readdir(&dir,&entry);
+            if(card.result("pc-readdir",read,album_path)!=FR_OK){
+                const auto closed=f_closedir(&dir);card.result("pc-closedir",closed,album_path);fail("io");return;
             }
             if(!entry.fname[0])break;
             if((entry.fattrib&AM_DIR)||!entry.fsize||entry.fsize>16777216)continue;
@@ -88,7 +149,8 @@ static void list(const cJSON* root){
             else {response+='"';response+=date.c_str();response+='"';}
             response+='}';
         }
-        f_closedir(&dir);
+        const auto closed=f_closedir(&dir);
+        card.result("pc-closedir",closed,album_path);
     }
     response+="],\"next\":";
     if(more)response+=String(skip+count);else response+="null";
@@ -163,6 +225,7 @@ static void dispatch(){
     cJSON_Delete(root);
 }
 static bool tick(bool link){
+    if(link)discard_pending();
     if(transfer_mode!=Transfer::Pc){
         if(!quarantine)return false;
         drain();
@@ -170,12 +233,17 @@ static bool tick(bool link){
         return true;
     }
     if(!link||!tud_cdc_connected()){
-        if(connected){legacy_host=false;clear();connected=false;message="ПК отключён.\nОткройте MYLO снова.";}
+        if(connected){
+            discard_tx=true;
+            if(link)discard_pending();
+            legacy_host=false;clear();connected=false;message="ПК отключён.\nОткройте MYLO снова.";
+        }
         drain();return true;
     }
     connected=true;
     const auto now=millis();
     if(wire.expire(now)||((armed||greeting)&&now-last_io>6000)){
+        discard_tx=true;discard_pending();
         clear();message="Нет ответа ПК.\nПовторите запрос.";
     }
     Sink sink;
@@ -185,11 +253,15 @@ static bool tick(bool link){
         const auto n=std::min(size_t(sink.availableForWrite()),greeting_size-greeting);
         if(n)greeting+=sink.write(reinterpret_cast<const uint8_t*>(greeting_text)+greeting-1,n);
         if(greeting==greeting_size){greeting=0;armed=true;last_io=now;}
+        // Retry scheduling already queued bytes even when no further write fits.
+        // A flush attempt is not evidence of progress and never extends a deadline.
+        tud_cdc_write_flush();
         return true;
     }
     if(hash_left){
         hash_tick();
         if(!hash_left&&!wire.send(wire.sequence(),response.c_str(),response.length(),millis()))clear();
+        tud_cdc_write_flush();
         return true;
     }
     if(!wire.busy()&&!left){
@@ -198,6 +270,11 @@ static bool tick(bool link){
             int c=Serial.read();if(c<0)break;
             last_io=now;
             if(!wire.receiving()&&(c=='Y'||c=='Z')){
+                // A line-state transition can be missed between loop ticks.
+                // A new challenge is an explicit session boundary: discard
+                // bytes left by the completed exchange before emitting READY.
+                discard_tx=true;
+                discard_pending();
                 clear();legacy_host=c=='Y';greeting=1;message="ПК подключён";break;
             }
             if(armed&&wire.feed(uint8_t(c),now)){
@@ -216,6 +293,9 @@ static bool tick(bool link){
         }
         left-=part;
     }
+    // Retry scheduling already queued bytes even when no further write fits.
+    // A flush attempt is not evidence of progress and never extends a deadline.
+    tud_cdc_write_flush();
     // Let the other core drain short FIFO bursts. Bound both the service
     // interval and the time spent waiting for any sign of host progress.
     const auto start=micros();
@@ -229,6 +309,7 @@ static bool tick(bool link){
 }
 }
 bool BoardBackend::start_pc(){
+    grid::invalidate(false);
     if(transfer_mode!=Transfer::None||capture_busy()||held_frame||board::power_charge_test_active()||board::wifi_scan_active()){
         message="Камера занята";return false;
     }
@@ -236,7 +317,7 @@ bool BoardBackend::start_pc(){
     if(!work.ok){message="Передача недоступна";return false;}
     pc::chunk=static_cast<uint8_t*>(ps_malloc(pc::block_size));
     if(!pc::chunk){message="Не хватает памяти";return false;}
-    pc::clear();pc::drain();pc::quarantine=false;
+    pc::clear();pc::drain();pc::quarantine=false;pc::discard_tx=true;
     transfer_mode=Transfer::Pc;transfer_power_work=true;work.retain();
     message="ПК по USB\nОткройте MYLO\nна компьютере.";
     return true;

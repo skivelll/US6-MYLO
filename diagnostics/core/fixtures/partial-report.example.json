@@ -1,0 +1,12 @@
+{
+  "schema": "mylo.diagnostic.report.v1",
+  "build": {"name": "MYLO diagnostics", "version": "fixture", "diagnostic": true},
+  "run_id": "synthetic-partial-run",
+  "started_at": "2026-12-23T00:00:00.000+00:00",
+  "finished_at": "2026-12-23T00:00:01.000+00:00",
+  "status": "cancelled",
+  "steps": [],
+  "manual_observations": [],
+  "errors": ["CANCELLED"],
+  "summary": {"passed": 1, "failed": 0, "manual_required": 0, "skipped": 0, "cancelled": 1, "timed_out": 0, "blocked": 0}
+}

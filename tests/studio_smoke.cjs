@@ -4,7 +4,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),crypto=require(
 const {execFileSync,spawn}=require('node:child_process');
 const {once}=require('node:events');
 const {pathToFileURL}=require('node:url');
-const {chromium}=require('../build/web-deps/node_modules/playwright-core');
+const {chromium}=require('../../../../web-deps/node_modules/playwright-core');
 const {validate,starter,geometry,compatible}=require('../web/app.js');
 const dir=fs.mkdtempSync('build/studio-test-'),out='build/studio-shots/';
 fs.mkdirSync(out,{recursive:true});
@@ -27,9 +27,15 @@ async function run(){
  }
  py('im=Image.new("RGB",(320,240))\nfor n,c in enumerate(["red","green","blue","yellow"]):\n x=n%2*160;y=n//2*120;im.paste(c,(x,y,x+160,y+120))\nfor i in range(1,9):\n ex=Image.Exif();ex[274]=i;im.save(p+str(i)+".jpg",quality=98,exif=ex)');
  const child=spawn('python',['desktop/app.py','--demo','--no-browser','--data',dir,'--idle','60'],{windowsHide:true,stdio:['ignore','pipe','inherit']});
- let browser;
+  let browser,closeTimer,startupTimer;
  try{
-  const url=(await once(child.stdout,'data'))[0].toString().trim();
+   const url=await Promise.race([
+    once(child.stdout,'data').then(([data])=>data.toString().trim()),
+    once(child,'error').then(([error])=>Promise.reject(error)),
+    once(child,'exit').then(([code,signal])=>Promise.reject(Error(`Studio host exited before startup (${code??signal})`))),
+    new Promise((_,reject)=>{startupTimer=setTimeout(()=>reject(Error('Studio host startup timeout')),10000)})
+   ]);
+   clearTimeout(startupTimer);
   browser=await chromium.launch({channel:'msedge',headless:true});
   const page=await browser.newPage({viewport:{width:1380,height:1050}});
   page.setDefaultTimeout(5000);
@@ -53,20 +59,47 @@ async function run(){
   await click('#compare');await shot('editor');
   await click('[data-tool=geometry]');await click('#flipX');await click('#flipY');
   await page.fill('#angle','14.4');await page.selectOption('#ratio','1');await page.fill('#crop','82');
-  await click('[data-tool=curve]');await page.fill('#knot2','199');await shot('curves');
-  await download('#download',dir+'/crop.jpg');
-  py('w,h=Image.open(p+"crop.jpg").size;assert w==h and 200<w<900');
-  await click('#reset');await page.selectOption('#recipe','9');await click('[data-tool=color]');
-  await page.setViewportSize({width:390,height:844});await shot('mobile');
+   await click('[data-tool=curve]');await page.fill('#knot2','199');await shot('curves');
+   await download('#download',dir+'/crop.jpg');
+   py('w,h=Image.open(p+"crop.jpg").size;assert w==h and 200<w<900');
+   await click('#reset');await page.selectOption('#recipe','6');await click('[data-tool=color]');
+   page.once('dialog',d=>d.accept('Studio slot test'));
+   await click('#store');
+   await page.setViewportSize({width:390,height:844});await shot('mobile');
   await click('#expand');await wait('.viewer.full');await page.keyboard.press('Escape');
   assert.equal(await page.locator('.viewer.full').count(),0);
-  await page.setViewportSize({width:1380,height:1050});await click('nav [data-page=library]');await shot('filters');
+  await page.setViewportSize({width:1380,height:1050});await page.locator('#desktopNav [data-page=library]').click();await shot('filters');
   await page.setInputFiles('#load',{name:'broken.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({version:1,filter:{...kit[6],extra:[1]}}))});
   await page.getByText('Проверьте имя и параметры фильтра',{exact:true}).waitFor();
-  await page.selectOption('#cameraRecipes select','0');
-  await page.getByText('Загрузить в камеру',{exact:true}).first().click();
-  await page.getByText(/Фильтр записан/).waitFor();
-  await click('[data-page=settings]');await page.selectOption('[name=filter]','6');await click('#apply');
+   assert.equal(await page.locator('#cameraRecipes .recipe-slot').count(),4,'all four camera slots are visible');
+   assert.equal(await page.locator('#cameraRecipes select').count(),4,'each slot has its own recipe selector');
+   await page.selectOption('#cameraRecipes .recipe-slot:nth-of-type(2) select',{label:'Studio slot test'});
+   await page.locator('#cameraRecipes .recipe-slot:nth-of-type(2)').getByRole('button',{name:'Загрузить в камеру'}).click();
+   await page.getByText(/Виртуальная камера: фильтр сохранён в слоте/).waitFor();
+   assert.match(await page.locator('#cameraRecipes .recipe-slot').nth(0).innerText(),/Слот 1/);
+   page.once('dialog',d=>d.accept());
+   await page.locator('#cameraRecipes .recipe-slot').nth(1).getByRole('button',{name:'Освободить'}).click();
+   await page.getByText(/Виртуальная камера: слот 2 освобождён/).waitFor();
+   for(const width of [1920,1366,1280,390,360]){
+    await page.setViewportSize({width,height:width<700?800:900});
+    await page.locator('section#update').evaluate(()=>{document.querySelectorAll('section').forEach(s=>s.hidden=s.id!=='update')});
+    await page.waitForFunction(()=>document.querySelector('section#update').hidden===false);
+    const layout=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));
+    assert(layout.scroll<=layout.client,`M08 horizontal overflow at ${width}px: ${JSON.stringify(layout)}`);
+    await page.screenshot({path:out+`update-${width}.png`});
+   }
+   await page.setViewportSize({width:1380,height:1050});
+   assert.equal(await page.locator('section#update:not([hidden])').count(),1);
+   assert.match(await page.locator('section#update').innerText(),/Физическая установка заблокирована/);
+   const requestsBeforeUpdate=await page.evaluate(()=>performance.getEntriesByType('resource').filter(x=>x.name.includes('api/')).length);
+   await page.setInputFiles('#firmwareFile',{name:'local-test.mylo-fw',mimeType:'application/octet-stream',buffer:Buffer.from('synthetic package')});
+   await page.getByText(/Выбран локальный файл: local-test\.mylo-fw/).waitFor();
+   await click('#firmwareCheck');
+   assert.match(await page.locator('#firmwareCheckStatus').innerText(),/Production: installAllowed=false/);
+   assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').filter(x=>x.name.includes('/api/m08/virtual/')).length),0);
+   assert.equal(await page.locator('#updateCameraBadge').innerText(),'Камера не подтверждена');
+   assert.equal(await page.evaluate(()=>performance.getEntriesByType('resource').filter(x=>x.name.includes('/api/m08/virtual/')).length),0);
+   await page.locator('#desktopNav [data-page=settings]').click();await page.waitForFunction(()=>!document.querySelector('#config fieldset').disabled);await page.locator('[name=muted]').check();await click('#apply');
   await page.getByText('Сохранено',{exact:true}).waitFor();await shot('settings');await click('#close');
   console.log('PASS demo USB recipe, filters, crop, RGB curves, batch JPEG, UI screenshots');
   const settings={filter:0,shakal:0,brightness:80,volume:50,muted:false,date_stamp:false};
@@ -117,7 +150,7 @@ async function run(){
        await page.locator('#sort').selectOption('source');
       assert.equal(await page.locator('article').first().innerText().then(t=>t.includes('MYLO_000001.JPG')),true);
       await click('#all');assert.match(await page.innerText('#batch'),/1024/);await click('#all');
-     await click('nav [data-page=gallery]');
+      await page.locator('#desktopNav [data-page=gallery]').click();
       await page.waitForFunction(()=>document.getElementById('gallery').hidden===false);
      await page.waitForFunction(()=>document.querySelectorAll('#photos article').length===120);
      await page.locator('#show').selectOption('all');
@@ -147,6 +180,17 @@ async function run(){
   assert(await page.evaluate(()=>document.getElementById('preview').width>100));
   assert.equal(sha(fs.readFileSync(local)),hash);assert.deepEqual(errors,[]);
   console.log('PASS standalone preview + SHA256 source invariant',process.env.MYLO_WEB_TEST_JPEG?'walk':'synthetic');
- }finally{if(browser)await browser.close();if(child.exitCode===null)child.kill()}
+  }finally{
+   if(browser)await browser.close();
+   if(child.exitCode===null&&child.signalCode===null){
+    child.kill();
+    closeTimer=setTimeout(()=>{if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL')},2500);
+    if(closeTimer.unref)closeTimer.unref();
+    await Promise.race([once(child,'close'),new Promise(resolve=>setTimeout(resolve,3500))]);
+    if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+   }
+   if(closeTimer)clearTimeout(closeTimer);
+   if(startupTimer)clearTimeout(startupTimer);
+  }
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

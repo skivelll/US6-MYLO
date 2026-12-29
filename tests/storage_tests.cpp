@@ -79,4 +79,15 @@ int main() {
         CHECK(fs::file_size(dir / "mylo_000001.jpg") == 4);
         CHECK(fs::file_size(dir / "Mylo_000003.Jpg.TmP") == 7);
     });
+    test("historical_edits_do_not_advance_original_number", [] {
+        Directory d; const auto dir = d.root / "DCIM/100MYLO"; fs::create_directories(dir);
+        std::ofstream original(dir / "MYLO_000036.JPG", std::ios::binary);
+        original.write(reinterpret_cast<const char*>(jpeg.data()), static_cast<std::streamsize>(jpeg.size()));
+        std::ofstream(dir / "MYLO_000036_EDIT_0002.JPG", std::ios::binary) << "legacy";
+        std::ofstream(dir / "MYLO_000036_EDIT_0003.JPG", std::ios::binary) << "legacy";
+        auto result = PhotoStore(d.root).save_original(jpeg);
+        CHECK(result); CHECK(result.path.filename() == "MYLO_000037.JPG");
+        CHECK(fs::exists(dir / "MYLO_000036_EDIT_0002.JPG"));
+        CHECK(fs::exists(dir / "MYLO_000036_EDIT_0003.JPG"));
+    });
 }

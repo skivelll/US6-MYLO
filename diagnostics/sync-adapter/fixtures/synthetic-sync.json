@@ -1,0 +1,12 @@
+{
+  "fixture_id": "m02-m06-sync-1",
+  "kind": "host-synthetic",
+  "installAllowed": false,
+  "source_id": "source-A",
+  "mount_id": "mount-A",
+  "photos": [
+    {"number": 1, "original": "b3JpZ2luYWwtb25l", "edit": "ZWRpdC1vbmU"},
+    {"number": 2, "original": "b3JpZ2luYWwtdHdv", "edit": null}
+  ],
+  "hardware_evidence": "unavailable"
+}

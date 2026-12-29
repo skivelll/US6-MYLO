@@ -50,4 +50,11 @@ std::uint32_t DiagnosticStream::dropped() const {
     portENTER_CRITICAL(&buffer_mux);const auto count=buffer.dropped();portEXIT_CRITICAL(&buffer_mux);
     return count;
 }
+std::size_t DiagnosticStream::availableForWrite() const {
+    if(!tud_cdc_connected())return 0;
+    portENTER_CRITICAL(&buffer_mux);
+    const auto space=DiagnosticBuffer::capacity-buffer.size();
+    portEXIT_CRITICAL(&buffer_mux);
+    return space;
+}
 }

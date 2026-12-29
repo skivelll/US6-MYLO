@@ -1,0 +1,15 @@
+{
+  "schema": "mylo.diagnostic.report.v1",
+  "build": {"name": "MYLO PC Diagnostics", "version": "diag.v1-host", "diagnostic": true},
+  "run_id": "fixture-safe-suite-00000000000000000000000000000000",
+  "started_at": "2026-12-23T00:00:00.000+00:00",
+  "finished_at": "2026-12-23T00:00:00.010+00:00",
+  "status": "failed",
+  "steps": [
+    {"id": "discovery.read", "title": "Обнаружение", "description": "Проверяем доступность локального диагностического адаптера.", "category": "api", "evidence": "host", "expected": "Локальный адаптер доступен.", "actual": "Synthetic host fixture available", "status": "passed", "started_at": "2026-12-23T00:00:00.000+00:00", "finished_at": "2026-12-23T00:00:00.001+00:00", "duration_ms": 1, "error_code": null, "error_message": null, "manual_instruction": null, "manual_confirmation": null, "retryable": true, "destructive": false, "requires_hardware": false, "evidence_data": {"source": "synthetic-host-fixture"}, "attempts": [], "read_only": true, "idempotent": true},
+    {"id": "edit.sandbox", "title": "Редактирование копии", "description": "Изменение разрешено только для копии внутри synthetic sandbox после подтверждения.", "category": "api", "evidence": "host", "expected": "Create only a transformed synthetic copy.", "actual": "", "status": "blocked", "started_at": null, "finished_at": "2026-12-23T00:00:00.002+00:00", "duration_ms": null, "error_code": "SAFE_SUITE_ONLY", "error_message": "Operation is blocked by diagnostic safety policy", "manual_instruction": null, "manual_confirmation": null, "retryable": false, "destructive": true, "requires_hardware": false, "evidence_data": {}, "attempts": [], "read_only": false, "idempotent": false}
+  ],
+  "manual_observations": [],
+  "errors": ["SAFE_SUITE_ONLY"],
+  "summary": {"passed": 1, "failed": 0, "manual_required": 0, "skipped": 0, "cancelled": 0, "timed_out": 0, "blocked": 1}
+}

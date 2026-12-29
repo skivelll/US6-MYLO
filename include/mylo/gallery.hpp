@@ -5,7 +5,7 @@
 #include <vector>
 
 namespace mylo {
-enum class GalleryError { None, Unavailable, NotFound, InvalidImage, ConfirmationRequired, WriteFailed, Exhausted, Cancelled };
+enum class GalleryError { None, Unavailable, NotFound, InvalidImage, ConfirmationRequired, WriteFailed, Exhausted, Cancelled, Conflict, RecoveryRequired };
 struct GalleryPhoto { std::uint32_t number; std::filesystem::path path; int width, height; };
 struct GalleryPage {
     std::vector<GalleryPhoto> photos; std::uint32_t next_before = 0;
@@ -19,7 +19,10 @@ struct GallerySave {
 // Host filesystem adapter, exclusive writer/private root as with PhotoStore.
 class Gallery {
 public:
-    explicit Gallery(std::filesystem::path root) : root_(std::move(root)) {}
+    explicit Gallery(std::filesystem::path root);
+    bool recover() const;
+    bool has_edit(std::uint32_t id) const;
+    ImageResult edit_frame(std::uint32_t id) const;
     GalleryPage page(std::uint32_t before_number = 1000000, std::size_t limit = 12,
                      std::function<bool()> cancelled = {}) const;
     ImageResult thumbnail(std::uint32_t number, int max_edge = 200) const;

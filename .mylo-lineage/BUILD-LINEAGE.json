@@ -1,0 +1,29 @@
+{
+  "build_id": "2eb96031",
+  "kind": "studio",
+  "artifact_sha256": "2eb96031f785180b35f38a0390763e5d9afd552498ceb1a3ee0fdb8dc50d5699",
+  "elf_sha256": null,
+  "sealed_original_source_count": 347,
+  "original_full_source_manifest_sha256": "264986acefc4dcafb27299eeecc1fe79f3e9c708279a6f35fe27fa8223006c10",
+  "public_code_members": 290,
+  "public_code_manifest_sha256": "1896430b37f1d088055bca49eeb6161ab63b5e55774a6150591202a794429d19",
+  "omitted_source_members": 57,
+  "omitted_categories": [
+    "generated build/test vectors",
+    "test-only signing key fixtures",
+    "non-source diagnostic screenshot"
+  ],
+  "source_members_byte_exact": true,
+  "release_scope": "source-only",
+  "private_local_evidence_published": false,
+  "hardware_charge_safety_independently_validated": false,
+  "flash_authorization": false,
+  "additional_public_metadata": [
+    "LICENSE",
+    "NOTICE.md",
+    ".gitignore",
+    "README.md",
+    ".mylo-lineage"
+  ],
+  "sdk_source_and_patch_hashes": {}
+}

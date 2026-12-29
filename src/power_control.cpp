@@ -55,6 +55,7 @@ bool PowerControl::hold() {
     hold_verified_=true;return true;
 }
 void PowerControl::begin(std::uint32_t now) {
+    end_current_=false;adc_generation_=0;
     trial_end_={};usb_session_=false;session_duration_ms_=charge_test_duration_ms;
     trial_active_=trial_verified_=false;trial_result_=ChargeTestResult::None;
     raw_={};hold_verified_=pending_=sampled_=attempted_=false;
@@ -117,6 +118,7 @@ void PowerControl::poll(std::uint32_t now) {
             constexpr std::uint8_t adc_regs[]{0x0e,0x0f,0x11,0x12};
             for(const auto reg:adc_regs) if(!read(reg,raw_.values[reg])) return;
             raw_.values[0x02]=adc;sampled_=true;last_sample_=now;pending_=false;
+            ++adc_generation_;
         } else if(std::uint32_t(now-started_)>2500) {
             sampled_=false;pending_=false;error_="adc_timeout";
         }
@@ -166,7 +168,16 @@ ChargeTestResult PowerControl::verify_trial() {
 bool PowerControl::finish_trial(ChargeTestResult reason,std::uint32_t now) {
     // Capture the reason and live register generation before inhibition.
     // Later held-state polling must not erase evidence of CHRG_STAT=11.
-    if(trial_active_)trial_end_={true,reason,std::uint32_t(now-trial_started_),registers(now),++trial_end_sequence_};
+    end_current_=trial_active_;
+    if(trial_active_) {
+        trial_end_={true,reason,std::uint32_t(now-trial_started_),registers(now),++trial_end_sequence_};
+        trial_end_.ended_ms=now;trial_end_.usb=usb_session_;
+        trial_end_.adc_sampled=sampled_;
+        if(sampled_) {
+            trial_end_.adc_generation=adc_generation_;
+            trial_end_.adc_age_ms=now-last_sample_;
+        }
+    }
     const bool keep_sample=reason==ChargeTestResult::UserStopped&&raw_.valid&&sampled_;
     trial_active_=trial_verified_=false;trial_result_=reason;hold_verified_=false;
     // Attempt CHG=0 even after a read NACK, using the last known configuration.
@@ -184,6 +195,7 @@ bool PowerControl::finish_trial(ChargeTestResult reason,std::uint32_t now) {
     std::uint8_t identity=0;
     ok=bus_.read(0x14,identity)&&(identity&0x38)==0x08&&ok;
     sampled_=keep_sample;pending_=attempted_=false;raw_.adc_fresh=false;
+    if(end_current_)trial_end_.verified_hold=ok;
     if(!ok) {fail("test_stop_unverified");return false;}
     raw_.values[3]=actual;raw_.values[7]=verified_timer;
     hold_verified_=true;error_="none";return true;
@@ -201,10 +213,12 @@ bool PowerControl::prepare_work_hold(std::uint32_t now) {
 bool PowerControl::start_charge_test(std::uint32_t now) {return start_session(now,false,charge_test_duration_ms);}
 bool PowerControl::start_usb_charge(std::uint32_t now) {return start_usb_charge(now,usb_charge_duration_ms);}
 bool PowerControl::start_usb_charge(std::uint32_t now,std::uint32_t remaining_ms) {
+    end_current_=false;
     if(!remaining_ms||remaining_ms>usb_charge_duration_ms)return false;
     return start_session(now,true,remaining_ms);
 }
 bool PowerControl::start_session(std::uint32_t now,bool usb,std::uint32_t duration) {
+    end_current_=false;
     if(trial_active_)return false;
     const auto s=status(now);
     if(!hold_verified_||!s.available||!s.adc_valid||s.control_error||s.source!=PowerSource::Usb||

@@ -97,6 +97,32 @@ ImageResult rotate_clockwise(const Image& source) {
     return {std::move(result),ImageError::None};
 }
 #ifndef MYLO_NO_JPEG_DECODE
+// Only IFD0 Orientation is relevant. Ignore malformed offsets and never
+// follow nested IFDs or a thumbnail's independent orientation.
+unsigned exif_orientation(const std::vector<uint8_t>& b){
+    for(size_t i=2;i+4<=b.size()&&b[i]==255;){
+        unsigned marker=b[i+1];
+        if(marker==0xda||marker==0xd9)break;
+        size_t len=256u*b[i+2]+b[i+3];
+        if(len<2||len>b.size()-i-2)break;
+        size_t start=i+4;
+        i+=len+2;
+        if(marker!=0xe1||len<18||!std::equal(b.begin()+start,b.begin()+start+6,"Exif\0\0"))continue;
+        auto t=b.data()+start+6;
+        size_t size=len-8;
+        bool le=t[0]=='I';
+        if((!le&&t[0]!='M')||t[1]!=t[0])continue;
+        auto word=[&](size_t p)->uint32_t{return le?t[p]+256u*t[p+1]:256u*t[p]+t[p+1];};
+        auto dword=[&](size_t p){return le?word(p)+(word(p+2)<<16):(word(p)<<16)+word(p+2);};
+        size_t off=dword(4);
+        if(word(2)!=42||off<8||off>size-2)continue;
+        auto count=word(off);off+=2;
+        for(unsigned j=0;j<count&&off+12<=size;++j,off+=12)
+            if(word(off)==274&&word(off+2)==3&&dword(off+4)==1&&word(off+8)>=1&&word(off+8)<=8)
+                return word(off+8);
+    }
+    return 0;
+}
 ImageResult decode_jpeg(const std::vector<std::uint8_t>& bytes, std::size_t max_pixels) {
     if(bytes.size()<4 || bytes.size()>16*1024*1024 || bytes[0]!=0xff || bytes[1]!=0xd8 ||
        bytes[bytes.size()-2]!=0xff || bytes.back()!=0xd9) return {{},ImageError::InvalidJpeg};
@@ -112,7 +138,11 @@ ImageResult decode_jpeg(const std::vector<std::uint8_t>& bytes, std::size_t max_
     Image image{width,height,std::vector<std::uint16_t>(static_cast<std::size_t>(width)*height)};
     for(std::size_t i=0;i<image.pixels.size();++i)
         image.pixels[i]=static_cast<std::uint16_t>((data.get()[i*3]>>3)<<11 | (data.get()[i*3+1]>>2)<<5 | data.get()[i*3+2]>>3);
-    return {std::move(image),ImageError::None};
+    auto tag=exif_orientation(bytes);
+    if(tag==2||tag==4||tag==5||tag==7)
+        for(int y=0;y<height;++y)std::reverse(image.pixels.begin()+y*width,image.pixels.begin()+(y+1)*width);
+    constexpr unsigned turn[]={0,0,0,2,2,3,1,1,3};
+    return rotate_quarters(std::move(image),turn[tag]);
 }
 #endif
 JpegResult encode_jpeg(const Image& image, int quality, bool upright) {

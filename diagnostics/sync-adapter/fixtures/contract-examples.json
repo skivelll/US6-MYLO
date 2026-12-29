@@ -1,0 +1,8 @@
+{
+  "inspect": {"source_id":"source-A","mount_id":"mount-A","number":1,"original_sha256":"<64 hex>","edit_sha256":"<64 hex or null>","revision":"<opaque 64 hex>"},
+  "cursor_import": {"state":"DONE","cursor":2,"results":[{"number":1,"status":"imported"},{"number":2,"status":"imported"}]},
+  "blocked_mutation": {"state":"blocked","code":"NO_CAPABILITY"},
+  "mutation_confirmation": "source-A|1|put_edit|<current revision>",
+  "ambiguous_mutation": {"state":"UNKNOWN","allowed_next":["status","inspect"],"automatic_retry":false},
+  "conflict": {"state":"CONFLICT","resolution":"explicit owner choice required","choices":["camera","pc","keep_both"]}
+}

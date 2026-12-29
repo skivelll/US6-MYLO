@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MYLO · диагностика ПК</title>
+  <link rel="stylesheet" href="/debugging-pc/static/debugging-pc.css">
+  <script defer src="/debugging-pc/static/debugging-pc.js"></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div><p class="eyebrow">Локальная проверка · только синтетические данные</p><h1>Диагностика MYLO Studio</h1></div>
+      <span class="build">MYLO PC Diagnostics · diag.v1-host</span>
+    </header>
+    <section class="notice" aria-label="Граница безопасности">
+      <strong>Изолированный host harness</strong>
+      <p>Эта страница проверяет локальные фикстуры. Она не подключается к камере, USB/COM, Wi-Fi или SD и не подтверждает аппаратную работу.</p>
+    </section>
+    <section class="toolbar" aria-label="Управление запуском">
+      <button id="run-all" class="primary">Запустить безопасные проверки</button>
+      <button id="stop" class="danger" disabled>Остановить</button>
+      <button id="export">Скачать JSON и TXT</button>
+      <span id="run-status" role="status">Ожидание запуска</span>
+    </section>
+    <section class="summary" id="summary" aria-live="polite"></section>
+    <section aria-labelledby="steps-heading">
+      <div class="section-head"><div><p class="eyebrow">diag.v1</p><h2 id="steps-heading">Проверки</h2></div><span>Шаги выполняются по отдельности или безопасным набором</span></div>
+      <div id="steps" class="steps"></div>
+    </section>
+    <section class="policy">
+      <h2>Ограниченные действия</h2>
+      <p>Редактирование и экспорт synthetic fixture заблокированы в безопасном наборе. Для тестовой копии требуется отдельное подтверждение dataset, шага и точного эффекта.</p>
+      <div class="actions">
+        <button data-authorize="edit.sandbox" class="restricted">Подтвердить тестовое редактирование копии</button>
+        <button data-authorize="export.sandbox" class="restricted">Подтвердить экспорт тестовой копии</button>
+      </div>
+      <p class="small">Удаление, перезапись оригинала, изменение настроек, recovery, произвольные команды и операции с устройством здесь недоступны.</p>
+    </section>
+    <footer>Маршрут доступен только в diagnostic/development запуске. В обычную навигацию ссылка не добавлена.</footer>
+  </main>
+</body>
+</html>

@@ -1,8 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),{pathToFileURL}=require('node:url');
 const {chromium}=require('../build/web-deps/node_modules/playwright-core');
-const out='build/personal/splash';
-fs.mkdirSync('build/personal',{recursive:true});
+const out='build/opencode/m05/splash';
+fs.mkdirSync('build/opencode/m05',{recursive:true});
 async function run(){
  const browser=await chromium.launch({channel:'msedge',headless:true});
  try{
@@ -15,10 +15,15 @@ async function run(){
    await d.saveAs(out+suffix);
    return fs.readFileSync(out+suffix);
   };
-  const go=async()=>{await page.click('nav [data-page=personal]');await page.waitForSelector('#splash canvas')};
+   const go=async()=>{
+    const personal=page.locator('nav [data-page=personal]');
+    if(await personal.isVisible())await personal.click();
+    else {await page.click('#moreNav');await page.getByRole('button',{name:'Персонализация'}).click()}
+    await page.waitForSelector('#splash canvas');
+   };
   await page.goto(pathToFileURL('web/index.html').href);await go();
   const png=()=>page.locator('#splash canvas').evaluate(c=>c.toDataURL());
-  for(let i=0;i<4;i++){
+   for(let i=0;i<5;i++){
    await page.selectOption(id('list'),String(i));
    const data=await download('png','-'+i+'.png');
    assert.equal(data.readUInt32BE(16),240);assert.equal(data.readUInt32BE(20),240);
@@ -37,9 +42,20 @@ async function run(){
   await page.setViewportSize({width:390,height:844});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   await page.screenshot({path:out+'-mobile.png'});
-  await page.fill(id('ms'),'300');await click('play');
+    await page.fill(id('ms'),'300');await click('play');
   await page.waitForFunction(()=>document.getElementById('sp-hint').textContent.includes('имитация'));
-  await click('play');assert.equal(await png(),card);
+   await click('play');assert.equal(await png(),card);
+    await page.selectOption(id('list'),'0');await page.fill(id('ms'),'300');await page.fill(id('text'),'Тест 300');await click('upload');
+    await page.reload();await go();await page.waitForFunction(()=>document.getElementById('sp-msg').textContent.includes('виртуальной камере'));
+    const virtualStatus=await page.innerText('#sp-msg');
+    assert.match(virtualStatus,/виртуальной камере · Классическая US6:MYLO · 0,3 с/);
+    assert.doesNotMatch(virtualStatus,/NaN|undefined|null/);
+    assert.match(virtualStatus,/виртуальн/);
+   await page.evaluate(()=>localStorage.setItem('mylo.virtual.splash.1',JSON.stringify({name:'old project',ms:900})));
+   await page.reload();await go();await page.waitForFunction(()=>document.getElementById('sp-msg').textContent==='Виртуальная камера недоступна');
+   assert.doesNotMatch(await page.innerText('#sp-msg'),/NaN|undefined|null/);
+   await page.evaluate(()=>localStorage.setItem('mylo.virtual.splash.1','{bad json'));
+   await page.reload();await go();await page.waitForFunction(()=>document.getElementById('sp-msg').textContent==='Виртуальная камера недоступна');
   await page.evaluate(async()=>{
    const c=document.createElement('canvas');c.width=640;c.height=480;
    const g=c.getContext('2d');g.fillStyle='#ff3300';g.fillRect(0,0,320,480);
@@ -62,15 +78,17 @@ async function run(){
   await page.waitForFunction(()=>document.getElementById('sp-text').value==='Юлия');
   assert.equal(await png(),edited);
   page.once('dialog',d=>d.accept('Тест'));await click('save');
-  await page.reload();await go();await page.selectOption(id('list'),'4');
+  await page.reload();await go();await page.selectOption(id('list'),'5');
   await page.waitForSelector('#sp-adjust:visible');
   assert.equal(await png(),edited);
   page.once('dialog',d=>d.accept());await click('delete');assert.equal(await page.inputValue(id('list')),'0');
   saved.options.ms=-1;
   await page.setInputFiles(id('project'),{name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(saved))});
   await page.getByText('Проект повреждён. Восстановлена фирменная заставка.').waitFor();
+  await page.evaluate(()=>localStorage.setItem('mylo.virtual.splash.1',JSON.stringify({name:'bad duration',options:{ms:300.5}})));
+  await page.reload();await go();await page.waitForFunction(()=>document.getElementById('sp-msg').textContent==='Виртуальная камера недоступна');
   assert.deepEqual(errors,[]);
-  console.log('PASS splash mobile and desktop, 4 PNG examples, MYS1 duration/size/RGB565/CRC, preview, drag/drop, JSON and storage round trip, bad project fallback');
+   console.log('PASS splash mobile and desktop, 5 PNG examples, MYS1 duration/size/RGB565/CRC, preview, virtual upload, drag/drop, JSON and storage round trip, bad project fallback');
  }finally{await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

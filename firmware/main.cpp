@@ -1,5 +1,6 @@
 // Board wiring/initialization follows LILYGO d2d6d361 (GPL-3.0).
 #include <Arduino.h>
+#include "mylo/photo_reservation.hpp"
 #include <Arduino_GFX_Library.h>
 #include <Wire.h>
 #include <SPI.h>
@@ -22,6 +23,7 @@
 #include <Preferences.h>
 #include <JPEGDEC.h>
 #include <esp_camera.h>
+#include <esp_heap_caps.h>
 #include <esp_crc.h>
 #include <driver/i2s.h>
 #include <algorithm>
@@ -31,15 +33,23 @@
 #include "board_pins.h"
 #include "display_orientation.h"
 #include "column_fix.hpp"
+#include "mylo/photo_revision.hpp"
+#include "mylo/album_name.hpp"
+#include "mylo/capture_write.hpp"
+#include "mylo/edit_view.hpp"
 #include "board_audio.h"
 #include "board_wifi.h"
 #include "board_power.h"
 #include "board_usb.h"
 #include "board_diagnostics.h"
 #include "board_sleep.h"
+#include "mylo/power_policy.hpp"
+#include "mylo/wake_ui_state.hpp"
+#include "mylo/idle_trace.hpp"
 #include "af/ESP32_OV5640_AF.h"
 #include "mylo/capture.hpp"
 #include "mylo/device_ui.hpp"
+#include "mylo/lcd_trace.hpp"
 #include "mylo/gallery_index.hpp"
 #include "mylo/images.hpp"
 #include "mylo/transfer.hpp"
@@ -47,6 +57,18 @@
 #include "mylo/boot_button.hpp"
 #ifndef MYLO_DIAGNOSTICS
 #define MYLO_DIAGNOSTICS 0
+#endif
+#ifndef MYLO_IDLE_POLICY
+#define MYLO_IDLE_POLICY 0
+#endif
+#ifndef MYLO_HAS_UPDATER
+#define MYLO_HAS_UPDATER 0
+#endif
+#if MYLO_IDLE_POLICY && MYLO_HAS_UPDATER && !defined(MYLO_UPDATE_ACTIVE)
+#error "MYLO_IDLE_POLICY requires a real MYLO_UPDATE_ACTIVE() provider when updater is present"
+#endif
+#ifndef MYLO_UPDATE_ACTIVE
+#define MYLO_UPDATE_ACTIVE() false
 #endif
 
 using namespace mylo;
@@ -60,27 +82,140 @@ struct BusLock { BusLock(){ xSemaphoreTake(bus_mutex, portMAX_DELAY); } ~BusLock
 class DeviceSD : public fs::SDFS {
 public:
     DeviceSD() : SDFS(fs::FSImplPtr(new VFSImpl())) {}
+    bool close_failed=false;
+    const char* sd_failure_stage="not-run";
+    bool sd_failure_has_fr=false;
+    bool sd_failure_is_policy=false;
+    FRESULT sd_failure_code=FR_OK;
+    char sd_failure_path[96]{};
+    void sd_fail_fatfs_once(const char* stage,FRESULT code,const char* path=""){
+        if(strcmp(sd_failure_stage,"not-run")!=0)return;
+        sd_failure_stage=stage;sd_failure_has_fr=true;sd_failure_is_policy=(code==FR_OK);sd_failure_code=code;
+        snprintf(sd_failure_path,sizeof(sd_failure_path),"%s",path);
+    }
+    void sd_fail_no_fr_once(const char* stage,const char* path=""){
+        if(strcmp(sd_failure_stage,"not-run")!=0)return;
+        sd_failure_stage=stage;sd_failure_has_fr=false;sd_failure_is_policy=false;
+        snprintf(sd_failure_path,sizeof(sd_failure_path),"%s",path);
+    }
+    FRESULT result(const char* stage,FRESULT code,const char* path=""){
+        if(code!=FR_OK){board::Diagnostics.printf("SD_IO stage=%s fr=%d path=%s\n",stage,int(code),path);sd_fail_fatfs_once(stage,code,path);}
+        return code;
+    }
+    void sd_policy(const char* stage,const char* path,const char* entry=""){
+        board::Diagnostics.printf("SD_POLICY stage=%s fr=FR_OK path=%s entry=%s\n",stage,path,entry);
+        sd_fail_fatfs_once(stage,FR_OK,entry[0]?entry:path);
+    }
+    bool erase_marker(const char* path){
+        std::string p="0:";p[0]=char('0'+_pdrv);p+=path;
+        return result("unlink",f_unlink(p.c_str()))==FR_OK;
+    }
+    FRESULT stat_file(const char* path){
+        std::string name="0:";name[0]=char('0'+_pdrv);name+=path;
+        FILINFO info{};
+        const auto code=f_stat(name.c_str(),&info);
+        if(code!=FR_NO_FILE)result("stat",code,path);
+        return code;
+    }
+    bool clean_parent(const char* folder){
+        std::string path="0:";path[0]=char('0'+_pdrv);path+=folder;
+        FF_DIR dir{};
+        const auto opened=f_opendir(&dir,path.c_str());
+        if(result("opendir",opened,folder)!=FR_OK)return false;
+        FILINFO item{};bool ok=true;
+        for(unsigned i=0;;++i){
+            const auto read=f_readdir(&dir,&item);
+            if(result("readdir",read,folder)!=FR_OK){ok=false;break;}
+            if(!item.fname[0])break;
+            if(!strcasecmp(item.fname,".MYLO")||shot::residue(item.fname)){sd_policy("parent-residue",folder,item.fname);ok=false;break;}
+            if(i%128==127)delay(1);
+        }
+        const auto closed=f_closedir(&dir);
+        if(result("closedir",closed,folder)!=FR_OK){close_failed=true;return false;}
+        return ok;
+    }
+    template<class Consumer> bool read_checked(const std::string& path,size_t limit,Consumer consume){
+        std::string drive="0:";drive[0]=char('0'+_pdrv);
+        std::unique_ptr<FIL> file(new(std::nothrow) FIL{});
+        if(!file||result("open-read",f_open(file.get(),(drive+path).c_str(),FA_READ))!=FR_OK)return false;
+        size_t left=f_size(file.get());
+        bool ok=left&&left<=limit;
+        std::unique_ptr<uint8_t[]> buffer(new(std::nothrow) uint8_t[std::min<size_t>(left,4096)]);
+        while(ok&&left){
+            UINT part=std::min<size_t>(4096,left),n=0;
+            ok=buffer&&result("read",f_read(file.get(),buffer.get(),part,&n))==FR_OK&&n==part&&consume(buffer.get(),n);
+            left-=part;
+            if(left&&left%65536<4096)delay(1);
+        }
+        if(result("close-read",f_close(file.get()))!=FR_OK){close_failed=true;return false;}
+        return ok;
+    }
     FRESULT open_album(FF_DIR* dir){
         char path[]="0:/DCIM/100MYLO";
         path[0]=char('0'+_pdrv);
         return f_opendir(dir,path);
     }
+    bool create_new(const char* path,const uint8_t* bytes,size_t n){
+        if(!bytes||!n)return false;
+        std::unique_ptr<FIL> file(new(std::nothrow) FIL{});
+        std::string name="0:";name[0]=char('0'+_pdrv);name+=path;
+        if(!file||result("open",f_open(file.get(),name.c_str(),FA_CREATE_NEW|FA_WRITE))!=FR_OK)return false;
+        size_t pos=0;
+        while(pos<n){
+            UINT part=std::min<size_t>(4096,n-pos),written=0;
+            if(result("write",f_write(file.get(),bytes+pos,part,&written))!=FR_OK)break;
+            if(written!=part){
+                board::Diagnostics.printf("SD_IO stage=write-short code=NA path=%s requested=%u written=%u\n",path,part,written);
+                sd_fail_no_fr_once("write-short",path);
+                break;
+            }
+            pos+=written;
+            if(pos%65536==0)delay(1);
+        }
+        const bool ok=pos==n&&result("sync",f_sync(file.get()))==FR_OK;
+        if(result("close",f_close(file.get()))!=FR_OK){close_failed=true;return false;}
+        return ok;
+    }
+    bool publish_new(const char* from,const char* to){
+        std::string drive="0:";drive[0]=char('0'+_pdrv);
+        return result("rename",f_rename((drive+from).c_str(),(drive+to).c_str()))==FR_OK;
+    }
+    bool clean_root(){
+        // No physical MUT2 resolver yet. Refuse to touch private state.
+        const auto private_dir=stat_file("/.MYLO");
+        if(private_dir==FR_OK){sd_policy("private-state","/","/.MYLO");return false;}
+        if(private_dir!=FR_NO_FILE)return false;
+        const auto staged_id=stat_file("/MYLO.ID.NEW");
+        if(staged_id==FR_OK){sd_policy("staged-identity","/","/MYLO.ID.NEW");return false;}
+        if(staged_id!=FR_NO_FILE)return false;
+        return clean_parent("/");
+    }
     bool read_blocks(uint8_t* dst,uint32_t lba,uint32_t count){
         // FAT is detached but its registered disk driver still owns the SPI bus.
-        return disk_read(_pdrv,dst,lba,count)==RES_OK;
+        const auto code=disk_read(_pdrv,dst,lba,count);
+        if(code!=RES_OK){
+            char path[48];snprintf(path,sizeof(path),"LBA=%lu count=%lu",(unsigned long)lba,(unsigned long)count);
+            board::Diagnostics.printf("SD_IO stage=disk-read code=%d path=%s\n",int(code),path);
+            sd_fail_no_fr_once("disk-read",path);
+        }
+        return code==RES_OK;
     }
     StorageInfo space() {
         char drive[]{char('0'+_pdrv), ':', 0};
         FATFS* fs=nullptr;
         DWORD available=0;
-        if(f_getfree(drive,&available,&fs)!=FR_OK || !fs || fs->n_fatent<=2 ||
-           available>fs->n_fatent-2)return {};
+        const auto code=f_getfree(drive,&available,&fs);
+        if(code!=FR_OK){result("getfree",code,drive);return {};}
+        if(!fs || fs->n_fatent<=2 || available>fs->n_fatent-2){
+            sd_policy("getfree-invalid-metadata",drive);return {};
+        }
         const uint64_t cluster=uint64_t(fs->csize)*sectorSize();
         return {StorageState::Ready,cluster*available,cluster*(fs->n_fatent-2)};
     }
     bool detach_fat() {
         char drive[]{char('0'+_pdrv), ':', 0};
-        if (f_mount(nullptr, drive, 0) != FR_OK) return false;
+        const auto code=f_mount(nullptr, drive, 0);
+        if(result("unmount",code,drive)!=FR_OK)return false;
         _impl->mountpoint(nullptr); // raw card remains initialized; camera VFS detached
         return true;
     }
@@ -103,6 +238,7 @@ struct ReadRequest { uint32_t lba, count; };
 QueueHandle_t read_requests=nullptr,read_results=nullptr;
 alignas(4) uint8_t sector_buffer[4096];
 std::atomic<bool> read_timeout{false};
+shot::ReaderGate readers;
 void read_worker(void*) {
     ReadRequest req;
     while(xQueueReceive(read_requests,&req,portMAX_DELAY)==pdTRUE){
@@ -114,6 +250,7 @@ void read_worker(void*) {
             msc_sd_us+=micros()-start;
             if(ok)msc_reads+=req.count;
         }
+        readers.pending=false;
         xQueueSend(read_results,&ok,0);
     }
     vTaskDelete(nullptr);
@@ -125,6 +262,7 @@ bool start_reader(){
         xTaskCreatePinnedToCore(read_worker,"sd_export",4096,nullptr,3,nullptr,xPortGetCoreID())==pdPASS;
 }
 }
+bool mounted=false, camera_initialized=false;
 bool sd_ok = false, camera_ok = false, autofocus_ok = false;
 OV5640 autofocus;
 camera_fb_t* held_frame = nullptr;
@@ -139,11 +277,25 @@ BootButton boot_button;
 bool display_dark=false;
 bool touch_wake_guard=false;
 bool display_loss_wait=false;
+mylo::idle::ChargeDarkState idle_charge_dark;
+mylo::idle::Policy idle_policy;
+mylo::idle::RuntimeAdapter idle_runtime;
+mylo::idle::TraceRing<64> idle_trace;
+bool idle_touch_seen=false;
+mylo::idle::WakeUiState wake_ui_state;
+mylo::idle::TraceRecord idle_trace_last{};
+bool idle_trace_have_last=false;
+std::uint32_t idle_trace_summary=0;
+mylo::idle::TraceExport<64> idle_export;
 bool capture_power_work=false,transfer_power_work=false;
 struct PowerWorkGuard {
     bool needed,ok,retained=false;
     explicit PowerWorkGuard(bool use=true):needed(use),ok(!use||board::power_begin_work()){}
-    ~PowerWorkGuard(){if(needed&&ok&&!retained)board::power_end_work();}
+    ~PowerWorkGuard(){if(needed&&ok&&!retained){
+        HW_LCD(const auto t=lcdtrace::now();)
+        board::power_end_work();
+        HW_LCD(if(lcdtrace::r.kind&&!lcdtrace::r.ready&&lcdtrace::r.inSpace)lcdtrace::r.release+=lcdtrace::now()-t;)
+    }}
     void retain(){retained=true;}
 };
 std::uint32_t display_loss_since=0;
@@ -169,9 +321,11 @@ static int jpeg_callback(JPEGDRAW* draw) {
         }
     return 1;
 }
-Image decode_small(const std::uint8_t* bytes, std::size_t size, int max_edge=640) {
+Image decode_small(const std::uint8_t* bytes, std::size_t size, int max_edge=640,size_t byte_limit=2*1024*1024,int* orientation=nullptr) {
+    HW_LCD(uint32_t ignored=0; lcdtrace::Span decodeTime{lcdtrace::current?lcdtrace::current->decode:ignored};)
     static JPEGDEC decoder; // JPEGDEC embeds >8KB tables; never place on loop-task stack.
-    if (size > 2*1024*1024 || !decoder.openRAM(const_cast<std::uint8_t*>(bytes), size, jpeg_callback)) return {};
+    if (size > byte_limit || !decoder.openRAM(const_cast<std::uint8_t*>(bytes), size, jpeg_callback)) return {};
+    if(orientation)*orientation=decoder.getOrientation();
     int scale = 0, divisor = 1;
     const int edge=std::max(decoder.getWidth(),decoder.getHeight());
     if(edge>max_edge){scale=JPEG_SCALE_HALF;divisor=2;}
@@ -203,16 +357,7 @@ std::uint32_t parse_number(String name) {
     if(name.endsWith(".TMP"))name.remove(name.length()-4);
     auto reference=parse_photo_filename(name.c_str());return reference?reference->number:0;
 }
-bool save_bytes(const String& path,const std::uint8_t* bytes,std::size_t length) {
-    if (!sd_ok || transfer_mode!=Transfer::None || !length) return false;
-    BusLock lock;
-    if(card.exists(path) || card.exists(path+".tmp")) return false;
-    File output=card.open(path+".tmp",FILE_WRITE);
-    if(!output) return false;
-    bool ok=output.write(bytes,length)==length; output.flush(); output.close();
-    if(!ok || !card.rename((path+".tmp").c_str(),path.c_str())) { card.remove((path+".tmp").c_str()); return false; }
-    return true;
-}
+#include "photo_revision.inc"
 // Called under the SD lock. Never substitute the processing date for a missing record.
 std::optional<CivilDate> read_shoot_date(uint32_t id) {
     auto record=card.open(photo_path(id)+".date");
@@ -237,16 +382,19 @@ struct BandJob {
     uint32_t elapsed=0;
     SemaphoreHandle_t done=nullptr;
     void run(){
+        if(!dest||!src||!len)return;
         const auto t=millis();
         n=bands::correct(src,len,dest,capacity,stats,[](){delay(1);});
         elapsed=millis()-t;
     }
     void start(const camera_fb_t& frame){
+        if(!frame.buf||!frame.len||frame.len>SIZE_MAX-262144)return;
         src=frame.buf;len=frame.len;capacity=len+262144;
         dest=static_cast<uint8_t*>(ps_malloc(capacity));
         if(!dest)return;
         done=xSemaphoreCreateBinary();
-        if(done && xTaskCreatePinnedToCore([](void* arg){
+        if(!done)return;
+        if(xTaskCreatePinnedToCore([](void* arg){
             auto* job=static_cast<BandJob*>(arg);
             job->run();
             xSemaphoreGive(job->done);
@@ -255,24 +403,34 @@ struct BandJob {
             vSemaphoreDelete(done);done=nullptr;
         }
     }
-    void join(bool saved){
-        if(done){xSemaphoreTake(done,portMAX_DELAY);vSemaphoreDelete(done);}
-        else if(saved&&dest)run();
+    bool join(TickType_t wait){
+        if(!done)return true; // No worker started. Optional correction skipped.
+        if(xSemaphoreTake(done,wait)!=pdTRUE)return false;
+        vSemaphoreDelete(done);done=nullptr;return true;
     }
 };
+BandJob capture_job;
+bool quarantined=false;
 // A page of rendered previews only. Never use these pixels to save an edit.
 struct GalleryEntry { uint32_t id=0; FilterId filter{}; std::uint32_t generation=0; UiFrame frame; };
 GalleryEntry recent[6];
 GalleryIndex gallery_index;
 unsigned next_preview=0;
-Image read_image(std::uint32_t id,const uint8_t* corrected=nullptr,size_t length=0,bool thumbnail=false) {
+#include "grid.inc"
+Image read_image(std::uint32_t id,const uint8_t* corrected=nullptr,size_t length=0,bool thumbnail=false,bool stagedCapture=false) {
     const auto start=millis();
     if (!sd_ok || transfer_mode!=Transfer::None) return {};
-    std::vector<std::uint8_t> bytes;
+    std::unique_ptr<uint8_t,decltype(&free)> bytes(nullptr,free);
     if(!corrected){
-        BusLock lock; File input=card.open(photo_path(id)); if(!input || input.size()>2*1024*1024) return {};
-        bytes.resize(input.size()); if(input.read(bytes.data(),bytes.size())!=bytes.size()) return {};
-        corrected=bytes.data();length=bytes.size();
+        HW_LCD(uint32_t ignored=0; lcdtrace::Span readTime{lcdtrace::current?lcdtrace::current->read:ignored};)
+        BusLock lock;auto source=photo_path(id);
+        if(stagedCapture)source+=".TMP";
+        File input=card.open(source);
+        if(!input||!(length=input.size())||length>2*1024*1024)return {};
+        bytes.reset(static_cast<uint8_t*>(ps_malloc(length)));
+        if(!bytes){message="Мало памяти";return {};}
+        if(input.read(bytes.get(),length)!=length)return {};
+        corrected=bytes.get();
     }
     const auto loaded=millis();
     auto small=decode_small(corrected,length,thumbnail?320:640);
@@ -362,8 +520,9 @@ void diagnostic_focus_tick(std::uint32_t now) {
 }
 #endif
 void release_frame() {
+    if(quarantined)return;
     if(held_frame) {esp_camera_fb_return(held_frame);held_frame=nullptr;}
-    if(camera_ok) esp_camera_sensor_get()->set_framesize(esp_camera_sensor_get(),FRAMESIZE_QVGA);
+    if(camera_ok){auto* sensor=esp_camera_sensor_get();if(!sensor||sensor->set_framesize(sensor,FRAMESIZE_QVGA)!=0)camera_ok=false;}
 }
 void success_tone(const Settings& settings) {
     (void)board::audio_play_success(settings.volume,settings.muted);
@@ -416,14 +575,16 @@ public:
         message="Пароль изменён. Подключитесь по QR";return true;
     }
     void capture() override {
+        grid::cancel();grid::cache.clear();
         if(display_dark){message="Сначала включите экран кнопкой BOOT";return;}
         if(board::power_charge_test_active()){message="Сначала остановите проверку заряда";return;}
 #if MYLO_DIAGNOSTICS
         if(diagnostic_focus_active){message="Идёт проверка фокуса";return;}
 #endif
         if(transfer_mode!=Transfer::None){message="Сначала завершите передачу";return;}
+        if(quarantined){message="Обработка занята";return;}
         if(!camera_ok){message="Камера недоступна";return;}
-        if(!sd_ok){message="Нет карты SD: снимок не сохранён";return;}
+        if(!sd_ok){message=mounted?"Проверьте SD на ПК":"Нет карты SD: снимок не сохранён";return;}
         if(!capture_power_work){if(!board::power_begin_work()){message="Зарядку не удалось приостановить";return;}capture_power_work=true;}
         if(capture_controller.state()==CaptureState::Error || capture_controller.state()==CaptureState::FocusFailed) capture_controller.cancel();
         capture_controller.press();capture_controller.release();
@@ -431,9 +592,9 @@ public:
     bool focus_failed() override {return capture_controller.state()==CaptureState::FocusFailed;}
     bool capture_busy() const override {
         const auto state=capture_controller.state();
-        return state==CaptureState::Focusing || state==CaptureState::Capturing || state==CaptureState::Saving;
+        return quarantined || state==CaptureState::Focusing || state==CaptureState::Capturing || state==CaptureState::Saving;
     }
-    void capture_unfocused() override {if(!display_dark&&transfer_mode==Transfer::None&&!board::power_charge_test_active()){
+    void capture_unfocused() override {if(!quarantined&&camera_ok&&sd_ok&&!display_dark&&transfer_mode==Transfer::None&&!board::power_charge_test_active()){
         if(!capture_power_work){if(!board::power_begin_work())return;capture_power_work=true;}capture_controller.accept_unfocused();}}
     bool set_datetime(const std::string& text) override {
         int y,m,d,h,minute,n=0;
@@ -447,30 +608,56 @@ public:
         BusLock lock;
         return read_shoot_date(id).has_value();
     }
+    uint64_t gallery_revision() const override {return grid::revision();}
+    bool gallery_loop_driven() const override {return true;}
+    void cancel_tile() override {grid::cancel();}
+    TileResult grid_tile(uint32_t id,uint16_t* pixels,bool lookup) override {
+        return grid::step(id,pixels,lookup);
+    }
+    void warm_page(uint32_t older,uint32_t newer) override {grid::warm(older,newer);}
+    StorageInfo gallery_space() override {
+        if(!grid::revision())return storage_info();
+        if(grid::space.state!=StorageState::Ready)grid::space=storage_info();
+        return grid::space;
+    }
     StorageInfo storage_info() override {
-        if(!sd_ok)return {StorageState::Missing};
+        if(!sd_ok)return {mounted?StorageState::Blocked:StorageState::Missing};
         if(transfer_mode!=Transfer::None)return {StorageState::Busy};
-        PowerWorkGuard work;if(!work.ok)return {StorageState::Busy};
+        HW_LCD(lcdtrace::Storage storage;auto& rec=lcdtrace::r; const auto begin=lcdtrace::now();)
+        PowerWorkGuard work;
+        HW_LCD(const auto acquired=lcdtrace::now();
+               if(!rec.guards++)rec.guardAt=begin-rec.click;
+               rec.guard+=acquired-begin;)
+        if(!work.ok)return {StorageState::Busy};
+        HW_LCD(const auto request=lcdtrace::now();rec.lockAt=request-rec.click;)
         BusLock lock;
+        HW_LCD(rec.sdWait+=lcdtrace::now()-request;)
         const auto t=millis();
+        HW_LCD(const auto query=lcdtrace::now();)
         auto info=card.space();
+        HW_LCD(rec.space+=lcdtrace::now()-query;)
         board::Diagnostics.printf("SD_SPACE ms=%lu\n",(unsigned long)(millis()-t));
         return info;
     }
     std::vector<UiPhoto> photos(std::uint32_t before=1000000,std::size_t limit=3) override {
         std::vector<UiPhoto> result;if(!sd_ok || transfer_mode!=Transfer::None)return result;
-        PowerWorkGuard work;if(!work.ok)return result;
         const auto t=millis();
         if(!gallery_index.ready()){
+            PowerWorkGuard work;if(!work.ok)return result;
             BusLock lock;
             FF_DIR dir{};
-            if(card.open_album(&dir)!=FR_OK)return result;
+            const char* album_path="/DCIM/100MYLO";
+            const auto opened=card.open_album(&dir);
+            if(card.result("gallery-opendir",opened,album_path)!=FR_OK)return result;
             gallery_index.begin();
             FILINFO entry{};
             unsigned scanned=0;
             while(true){
-                if(f_readdir(&dir,&entry)!=FR_OK){
-                    f_closedir(&dir);message="Ошибка чтения SD";return result;
+                const auto read=f_readdir(&dir,&entry);
+                if(card.result("gallery-readdir",read,album_path)!=FR_OK){
+                    const auto closed=f_closedir(&dir);
+                    card.result("gallery-closedir",closed,album_path);
+                    message="Ошибка чтения SD";return result;
                 }
                 if(!entry.fname[0])break;
                 if(++scanned%128==0)delay(1);
@@ -478,7 +665,8 @@ public:
                 const auto ref=parse_photo_filename(entry.fname);
                 if(ref && !ref->edit)gallery_index.mark(ref->number);
             }
-            f_closedir(&dir);
+            const auto closed=f_closedir(&dir);
+            if(card.result("gallery-closedir",closed,album_path)!=FR_OK){message="Ошибка чтения SD";return result;}
             gallery_index.finish();
         }
         gallery_index.page(before,limit,[&](uint32_t id){
@@ -487,12 +675,57 @@ public:
         board::Diagnostics.printf("SD_LIST ms=%lu count=%u newest=%u\n",(unsigned long)(millis()-t),unsigned(result.size()),result.empty()?0:unsigned(result.front().id));
         return result;
     }
+    std::string local_clock() override {
+        if(!clock_set)return {};
+        time_t now=time(nullptr);tm local{};char text[24]{};
+        if(!localtime_r(&now,&local))return {};
+        return strftime(text,sizeof(text),"%d.%m.%Y %H:%M",&local)?text:std::string{};
+    }
+    bool has_edit(std::uint32_t id) override {
+        if(!sd_ok||transfer_mode!=Transfer::None)return false;
+        BusLock lock;
+        CardFiles files;
+        revision::Transaction<CardFiles> tx(files,id);
+        return revision::edit_candidate(tx)&&!files.fault;
+    }
+    UiFrame edit_frame(std::uint32_t id) override {
+        if(!id||id>999999||!sd_ok||transfer_mode!=Transfer::None)return {};
+        PowerWorkGuard work;if(!work.ok)return {};
+        std::unique_ptr<uint8_t,decltype(&free)> bytes(nullptr,free);
+        size_t n=0;
+        bool raw=false;
+        {
+            BusLock lock;
+            CardFiles files;
+            revision::Transaction<CardFiles> tx(files,id);
+            File file=card.open(tx.jpg.c_str());
+            if(!file||!(n=file.size())||n>16*1024*1024)return {};
+            bytes.reset(static_cast<uint8_t*>(ps_malloc(n)));
+            if(!bytes||file.read(bytes.get(),n)!=n)return {};
+            file.close();
+            if(!revision::verify_edit(tx,bytes.get(),n,raw)||files.fault){
+                message="Копия недоступна";return {};
+            }
+        }
+        int orientation=0;
+        auto img=decode_small(bytes.get(),n,240,16*1024*1024,&orientation);
+        bytes.reset();
+        if(img.pixels.empty())return {};
+        if(orientation==2||orientation==4||orientation==5||orientation==7)
+            for(int y=0;y<img.height;++y)
+                std::reverse(img.pixels.begin()+y*img.width,img.pixels.begin()+(y+1)*img.width);
+        constexpr unsigned turns[]={0,0,0,2,2,3,1,1,3};
+        auto result=rotate_quarters(std::move(img),orientation>=1&&orientation<=8?turns[orientation]:(raw?3u:0u));
+        return result?fit_frame(std::move(result.image),240,240):UiFrame{};
+    }
     UiFrame preview(std::uint32_t id,const Settings& s) override {
+        HW_LCD(lcdtrace::Preview tracePreview{!id};)
         const auto started=millis();
         const bool thumbnail=id && !s.date_stamp && !s.shakal;
         if(thumbnail && sd_ok && transfer_mode==Transfer::None && !measure_gallery){
             for(const auto& entry:recent)if(entry.id==id && entry.filter==s.filter && entry.generation==recipe_generation()){
                 UiFrame hit=entry.frame;
+                HW_LCD(if(lcdtrace::current)lcdtrace::current->hit=true;)
                 board::Diagnostics.printf("PHOTO_PREVIEW id=%u total_ms=%u cached=1\n",unsigned(id),unsigned(millis()-started));
                 return hit;
             }
@@ -532,7 +765,7 @@ public:
         return fitted;
     }
     bool save_copy(std::uint32_t id,const Settings& s) override {
-        return save_effects(id,s,nullptr,0);
+        message="Запись копии недоступна";return false;
     }
     UiFrame preview_rotated(std::uint32_t id,const Settings& s,unsigned turns) override {
         if(!turns || !id)return preview(id,s);
@@ -546,12 +779,13 @@ public:
         return result?fit_frame(std::move(result.image),240,240):UiFrame{};
     }
     bool save_copy_rotated(std::uint32_t id,const Settings& s,unsigned turns) override {
-        return save_effects(id,s,nullptr,0,turns);
+        message="Запись копии недоступна";return false;
     }
-    bool save_effects(std::uint32_t id,const Settings& s,const uint8_t* corrected,size_t length,unsigned turns=0) {
+    bool save_effects(shot::CaptureWrite<CardFiles>& tx,std::uint32_t id,const Settings& s,const uint8_t* corrected,size_t length,unsigned turns=0) {
         PowerWorkGuard work;if(!work.ok)return false;
-        if(!id || transfer_mode!=Transfer::None)return false;
-        auto image=read_image(id,corrected,length);
+        if(!id||!sd_ok||transfer_mode!=Transfer::None)return false;
+        const bool bands_applied=corrected!=nullptr;
+        auto image=read_image(id,corrected,length,false,true);
         if(turns){
             auto rotated=rotate_quarters(std::move(image),turns);
             if(!rotated){message="Ошибка поворота";return false;}
@@ -562,44 +796,12 @@ public:
             if(!effects.date){message="Дата неизвестна";return false;}}
         auto filtered=apply_effects(image,effects);if(!filtered)return false;
         const int quality[]{90,60,30,10};auto encoded=encode_jpeg(filtered.image,quality[s.shakal],true);if(!encoded)return false;
-        String base=photo_path(id);base.remove(base.length()-4);
-        String dest=base+"_EDIT_0001.JPG",temporary=dest+".TMP",staged=base+"_EDIT_0000.JPG",backup=base+"_EDIT_9999.JPG";
         BusLock lock;
-        if(card.exists(temporary)||card.exists(staged)||card.exists(backup)){message="Ошибка записи";return false;}
-        File output=card.open(temporary,FILE_WRITE);if(!output){message="Ошибка записи";return false;}
-        bool ok=output.write(encoded.bytes.data(),encoded.bytes.size())==encoded.bytes.size();output.flush();output.close();
-        if(!ok||!card.rename(temporary.c_str(),staged.c_str())){card.remove(temporary.c_str());card.remove(staged.c_str());message="Ошибка записи";return false;}
-        const bool had_current=card.exists(dest);
-        if(had_current&&!card.rename(dest.c_str(),backup.c_str())){card.remove(staged.c_str());message="Ошибка записи";return false;}
-        if(!card.rename(staged.c_str(),dest.c_str())){
-            if(had_current)card.rename(backup.c_str(),dest.c_str());
-            card.remove(staged.c_str());message="Ошибка записи";return false;
-        }
-        String expected=base+"_EDIT_0001.JPG";expected=expected.substring(expected.lastIndexOf('/')+1);
-        File dir=card.open("/DCIM/100MYLO");bool cleanup_ok=true;
-        if(dir&&dir.isDirectory())for(File file=dir.openNextFile();file;file=dir.openNextFile()){
-            String old=file.name();old=old.substring(old.lastIndexOf('/')+1);auto ref=parse_photo_filename(old.c_str());
-            if(ref&&ref->number==id&&ref->edit&&old!=expected){file.close();if(!card.remove((String("/DCIM/100MYLO/")+old).c_str()))cleanup_ok=false;}
-        }
-        if(!cleanup_ok){message="Копия сохранена; старые варианты остались";return true;}
-        if(had_current)card.remove(backup.c_str());
-        message="Копия сохранена";return true;
+        return tx.copy(encoded.bytes.data(),encoded.bytes.size(),revision::recipe(effects,turns,bands_applied));
     }
-    bool remove_photo(std::uint32_t id) override {
-        if(!id || transfer_mode!=Transfer::None || !sd_ok)return false;
-        PowerWorkGuard work;if(!work.ok)return false;
-        BusLock lock;String original=photo_path(id);if(!card.exists(original))return false;
-        String base=original;base.remove(base.length()-4);
-        File dir=card.open("/DCIM/100MYLO");
-        for(File file=dir.openNextFile();file;file=dir.openNextFile()) {
-            String name=file.name();name=name.substring(name.lastIndexOf('/')+1);auto reference=parse_photo_filename(name.c_str());
-            if(reference&&reference->number==id&&reference->edit){file.close();if(!card.remove("/DCIM/100MYLO/"+name))return false;}
-        }
-        if(!card.remove(original))return false;
-        gallery_index.mark(id,false);
-        for(auto& entry:recent)if(entry.id==id)entry={};
-        if(card.exists(original+".date"))card.remove(original+".date");
-        return true;
+    bool can_remove_photo() const override {return false;}
+    bool remove_photo(std::uint32_t) override {
+        message="Удаление недоступно";return false;
     }
     bool start_transfer(bool usb) override;
     bool start_pc() override;
@@ -655,7 +857,25 @@ void drain_sleep_log() {
     if(power.available&&power.source==PowerSource::Usb&&board::usb_link_attached())
         board::Diagnostics.tick();
 }
+bool pc_file_active();
+bool drain_for_sleep(){
+    readers.revoked=true;
+    const auto started=millis();
+    do {
+        if(readers.idle()&&!read_timeout&&!card.close_failed&&!pc_file_active()&&
+           !quarantined&&!capture_job.done&&transfer_mode==Transfer::None&&
+           (!read_requests||!uxQueueMessagesWaiting(read_requests))&&
+           (!read_results||!uxQueueMessagesWaiting(read_results))&&
+           xSemaphoreTake(bus_mutex,0)==pdTRUE){
+            xSemaphoreGive(bus_mutex);return true;
+        }
+        delay(1);
+    }while(millis()-started<750);
+    sd_ok=false;
+    return false;
+}
 void request_boot_sleep() {
+    grid::cancel();
     if(board::power_charge_test_active()&&!board::power_stop_charge_test()) {
         message="Отключите USB: сон отменён";return;
     }
@@ -685,8 +905,12 @@ void request_boot_sleep() {
         board::sleep_cancel_boot();board::audio_begin();message="Не удалось выключить Wi-Fi";return;
     }
     server.stop();msc.mediaPresent(false);
+    if(!drain_for_sleep()){
+        board::sleep_cancel_boot();board::audio_begin();
+        message="SD занята, сон отменён";return;
+    }
     bool camera_stopped=true;
-    if(camera_ok)camera_stopped=esp_camera_deinit()==ESP_OK;
+    if(camera_initialized)camera_stopped=esp_camera_deinit()==ESP_OK;
     camera_ok=false;autofocus_ok=false;
     if(!camera_stopped) {
         board::sleep_cancel_boot();board::Diagnostics.println("BOOT_SLEEP abort_restart reason=camera_deinit");
@@ -694,7 +918,8 @@ void request_boot_sleep() {
         drain_sleep_log();ESP.restart();return;
     }
     digitalWrite(PWDN_GPIO_NUM,HIGH);pinMode(PWDN_GPIO_NUM,OUTPUT);
-    {BusLock lock;if(sd_ok)card.end();sd_ok=false;ledcWrite(2,0);display->displayOff();}
+    grid::invalidate(true);
+    {BusLock lock;if(mounted)card.end();mounted=sd_ok=false;ledcWrite(2,0);display->displayOff();}
     ledcDetachPin(LCD_BL);digitalWrite(LCD_BL,LOW);pinMode(LCD_BL,OUTPUT);
     board::Diagnostics.printf("BOOT_SLEEP enter ext0_gpio=0 clock_valid=%d date_needs_setting=%d\n",clock_set,date_needs_setting);
     // Bounded queue drain only; never wait for a disconnected USB host.
@@ -709,17 +934,52 @@ void request_boot_sleep() {
 void wake_charge_display(const char* reason) {
     if(!display_dark)return;
     display_dark=false;display_loss_wait=false;touch_wake_guard=true;
+    idle_charge_dark.clear();
     {BusLock lock;display->displayOn();ledcWrite(2,backend.settings().brightness*255/100);}
-    device_ui.show(UiScreen::Charge);device_ui.refresh();
+    device_ui.show(wake_ui_state.wake(reason));device_ui.refresh();
     lv_obj_invalidate(lv_scr_act());
     board::Diagnostics.printf("DISPLAY_POWER dark=0 supervised=1 reason=%s\n",reason);
+}
+void idle_sleep_wake(const char* reason) { wake_charge_display(reason); }
+std::uint8_t idle_trace_reason(const char* reason) {
+    if(!reason)return 0;
+    if(!strcmp(reason,"transfer_active"))return 1;
+    if(!strcmp(reason,"wifi_scan"))return 2;
+    if(!strcmp(reason,"capture_active"))return 3;
+    if(!strcmp(reason,"audio_active"))return 4;
+    if(!strcmp(reason,"focus_probe"))return 5;
+    if(!strcmp(reason,"power_unverified"))return 6;
+    return 255;
+}
+void idle_trace_record(std::uint32_t now,const PowerStatus& power,const mylo::idle::Inputs& in,
+                       mylo::idle::Action action,mylo::idle::Output output,const char* reason) {
+    mylo::idle::TraceRecord record{};record.at=now;record.idle_ms=idle_policy.inactivity_ms(now);
+    record.work=static_cast<std::uint16_t>(in.work);record.source=static_cast<std::uint8_t>(power.source);
+    record.flags=static_cast<std::uint8_t>((power.available?1:0)|(power.adc_valid?2:0)|
+        (power.charge_inhibited?4:0)|(power.control_error?8:0)|(in.user?16:0)|
+        (in.bootHold?32:0)|(in.dark?64:0)|(in.sleepReady?128:0));
+    record.input=idle_touch_seen?4:0;
+    record.supply=(power.voltage_is_battery?1:0)|(power.battery_voltage_valid?2:0)|
+        (power.charging_active?4:0)|(power.usb_voltage_valid?8:0)|
+        (power.faults_valid && power.fault_current?16:0)|(power.charge==ChargeState::Fault?32:0)|
+        (power.usb_charge_state==UsbChargeState::Fault?64:0)|(power.usb_charge_state==UsbChargeState::TimedOut?128:0);
+    record.action=static_cast<std::uint8_t>(action);record.output=static_cast<std::uint8_t>(output);
+    record.reason=idle_trace_reason(reason);
+    const bool changed=!idle_trace_have_last||record.work!=idle_trace_last.work||record.source!=idle_trace_last.source||
+        record.supply!=idle_trace_last.supply||record.flags!=idle_trace_last.flags||record.input!=idle_trace_last.input||record.action!=idle_trace_last.action||
+        record.output!=idle_trace_last.output||record.reason!=idle_trace_last.reason;
+    if(changed || std::uint32_t(now-idle_trace_summary)>=30000) {
+        idle_trace.push(record);idle_trace_last=record;idle_trace_have_last=true;idle_trace_summary=now;
+    }
 }
 void request_display_off_or_sleep() {
     const auto power=board::power_status();
     if(power.available&&power.source==PowerSource::Usb) {
         const auto blocked=sleep_block_reason();
         if(blocked){message="Экран не погашен: устройство занято";return;}
+        wake_ui_state.begin(device_ui.screen());
         display_dark=true;display_loss_wait=false;
+        idle_charge_dark.begin();
         {BusLock lock;ledcWrite(2,0);display->displayOff();}
         board::Diagnostics.printf("DISPLAY_POWER dark=1 supervised=1 deep_sleep=0 charge_active=%d\n",power.charging_active);
         return;
@@ -727,12 +987,16 @@ void request_display_off_or_sleep() {
     request_boot_sleep();
 }
 void charge_display_tick(std::uint32_t now,const PowerStatus& power) {
+#if MYLO_IDLE_POLICY
+    if(!idle_charge_dark.active())return;
+#endif
     if(!display_dark)return;
     if(power.control_error||(power.faults_valid&&power.fault_current)||
        power.usb_charge_state==UsbChargeState::Fault||power.usb_charge_state==UsbChargeState::TimedOut) {
         wake_charge_display("power_error");return;
     }
     if(power.available&&power.source==PowerSource::Usb){display_loss_wait=false;return;}
+    if(!idle_charge_dark.active()){display_loss_wait=false;return;}
     if(!display_loss_wait){display_loss_wait=true;display_loss_since=now;}
     if(power.available&&power.source==PowerSource::Battery&&power.adc_valid&&power.charge_inhibited&&!power.charging_active) {
         request_boot_sleep();
@@ -744,6 +1008,8 @@ void charge_display_tick(std::uint32_t now,const PowerStatus& power) {
 }
 
 bool BoardBackend::start_transfer(bool usb) {
+    grid::invalidate(usb);
+    if(quarantined||readers.revoked)return false;
     if(board::power_charge_test_active()){message="Сначала остановите проверку заряда";return false;}
     if(transfer_mode!=Transfer::None){message="Передача уже запущена";return false;}
     if(board::wifi_scan_active()){message="Дождитесь проверки Wi-Fi";return false;}
@@ -769,6 +1035,7 @@ bool BoardBackend::start_transfer(bool usb) {
 }
 #include "web_gallery.inc"
 #include "pc_session.inc"
+bool pc_file_active(){return bool(pc::source);}
 void BoardBackend::stop_transfer() {
     if(transfer_mode==Transfer::Pc){
         pc::stop();
@@ -845,23 +1112,89 @@ void setup_web() {
     });
     server.onNotFound(serve_gallery);
 }
+static bool lcdUnavailable=false;
+static bool lcdFaultHold=false;
+static uint32_t lcdHoldAttempt=0;
+static bool registerFramebuffer(){
+    static_assert(LV_COLOR_DEPTH==16 && !LV_COLOR_16_SWAP && sizeof(lv_color_t)==2,"native RGB565 required");
+    constexpr uint32_t count=240u*240u;
+    constexpr auto caps=MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT;
+    auto* a=static_cast<lv_color_t*>(heap_caps_malloc(count*sizeof(lv_color_t),caps));
+    if(!a)return false;
+    auto* b=static_cast<lv_color_t*>(heap_caps_malloc(count*sizeof(lv_color_t),caps));
+    if(!b){heap_caps_free(a);return false;}
+    static lv_disp_draw_buf_t draw;
+    static lv_disp_drv_t drv;
+    lv_disp_draw_buf_init(&draw,a,b,count);
+    lv_disp_drv_init(&drv);
+    drv.hor_res=drv.ver_res=240;
+    drv.draw_buf=&draw;
+    drv.full_refresh=1;
+    HW_LCD(drv.monitor_cb=[](lv_disp_drv_t*,uint32_t,uint32_t pixels){lcdtrace::fb.monitor(pixels,display_dark);};)
+    drv.flush_cb=[](lv_disp_drv_t* d,const lv_area_t* area,lv_color_t* pixels){
+        const auto* q=d->draw_buf;
+        const bool last=lv_disp_flush_is_last(d);
+        const bool valid=last&&d->full_refresh&&!d->direct_mode&&q->size==count&&
+            pixels&&pixels==q->buf_act&&(pixels==q->buf1||pixels==q->buf2)&&
+            area->x1==0&&area->y1==0&&area->x2==239&&area->y2==239;
+        HW_LCD(lcdtrace::fb.flush(valid,pixels==q->buf2);)
+        HW_LCD(if(!valid&&lcdtrace::r.kind)++lcdtrace::r.bad;)
+        HW_LCD(if(display_dark&&lcdtrace::r.kind)++lcdtrace::r.dark;)
+        if(valid&&!display_dark){
+            HW_LCD(lcdtrace::tile({0,0,240,240},pixels,true);)
+            // Full refresh overwrites this whole slot before its next use.
+            const auto origin=board::turn_tile(area->x2,area->y2,pixels,count);
+            HW_LCD(const auto request=lcdtrace::now();)
+            BusLock lock;
+            HW_LCD(const auto acquired=lcdtrace::now();)
+            display->draw16bitRGBBitmap(origin.x,origin.y,reinterpret_cast<uint16_t*>(pixels),240,240);
+            HW_LCD(lcdtrace::sent(origin.x,origin.y,acquired-request,lcdtrace::now()-acquired,last);)
+            HW_LCD(lcdtrace::fb.written(origin.x,origin.y,240,240);)
+        }
+        lv_disp_flush_ready(d);
+    };
+    if(lv_disp_drv_register(&drv))return true;
+    heap_caps_free(b);heap_caps_free(a);
+    return false;
+}
+
 void setup() {
     const bool timer_usb_wake=board::sleep_probe_usb();
     sleep_wake=board::sleep_restore();
     display_dark=timer_usb_wake;
     clock_set=sleep_wake.clock_valid;date_needs_setting=sleep_wake.date_needs_setting;
     board::Diagnostics.begin(115200);bus_mutex=xSemaphoreCreateMutex();
+    grid::invalidate(true);
     pinMode(0,INPUT_PULLUP);
     pinMode(KEY1,INPUT_PULLUP);pinMode(AP1511B_FBC,OUTPUT);digitalWrite(AP1511B_FBC,LOW);
     pinMode(LCD_BL,OUTPUT);ledcSetup(2,20000,8);ledcAttachPin(LCD_BL,2);ledcWrite(2,display_dark?0:160);
     Wire.begin(IIC_SDA,IIC_SCL);board::power_begin();SPI.begin(SPI_SCLK,SPI_MISO,SPI_MOSI);
-    {BusLock lock;display->begin();display->fillScreen(BLACK);sd_ok=card.begin(SD_CS,SPI,16000000);if(sd_ok){card.mkdir("/DCIM");card.mkdir("/DCIM/100MYLO");}}
-    camera_ok=psramFound()&&camera_begin();backend.begin();
+    {
+        BusLock lock;
+        display->begin();display->fillScreen(BLACK);
+        mounted=card.begin(SD_CS,SPI,16000000);
+        if(!mounted){
+            card.sd_fail_no_fr_once("card-begin","/ (card.begin returned false; FRESULT unavailable)");
+            board::Diagnostics.printf("SD blocked: stage=card-begin fr=NA entry=%s\n",card.sd_failure_path);
+        }else if(card.clean_root()&&card.clean_parent("/")){
+            sd_ok=restore_album();
+        }
+        if(mounted&&!sd_ok){
+            if(strcmp(card.sd_failure_stage,"not-run")==0)card.sd_fail_fatfs_once("startup-policy",FR_OK,"/");
+            if(card.sd_failure_is_policy) board::Diagnostics.printf("SD blocked: stage=%s fr=FR_OK entry=%s\n",card.sd_failure_stage,card.sd_failure_path);
+            else if(card.sd_failure_has_fr) board::Diagnostics.printf("SD blocked: stage=%s fr=%d entry=%s\n",card.sd_failure_stage,int(card.sd_failure_code),card.sd_failure_path);
+            else board::Diagnostics.printf("SD blocked: stage=%s fr=NA entry=%s\n",card.sd_failure_stage,card.sd_failure_path);
+        }
+    }
+    camera_initialized=camera_ok=psramFound()&&camera_begin();
+    backend.begin();
     ledcWrite(2,display_dark?0:backend.settings().brightness*255/100);
     if(display_dark){BusLock lock;display->displayOff();}
     board::audio_begin();
     msc.vendorID("US6");msc.productID("MYLO SD");msc.productRevision("0.1");
     msc.onRead([](uint32_t lba,uint32_t offset,void*buffer,uint32_t length)->int32_t{
+        shot::ReaderGate::Lease lease(readers);
+        if(!lease.ok)return -1;
         msc_last_lba=lba;
         if(transfer_mode!=Transfer::Usb||offset||!length||length%512||lba>=usb_sector_count||length/512>usb_sector_count-lba){
             ++msc_errors;return -1;
@@ -870,7 +1203,11 @@ void setup() {
         const ReadRequest req{lba,length/512};
         if(++msc_calls==1)msc_first_ms=millis()-msc_publish_ms;
         bool ok=false;
-        if(!xQueueSend(read_requests,&req,0)||!xQueueReceive(read_results,&ok,pdMS_TO_TICKS(500))){
+        readers.pending=true;
+        if(!xQueueSend(read_requests,&req,0)){
+            readers.pending=false;read_timeout=true;++msc_errors;return -1;
+        }
+        if(!xQueueReceive(read_results,&ok,pdMS_TO_TICKS(500))){
             read_timeout=true;++msc_errors;return -1;
         }
         if(!ok){++msc_errors;return -1;}
@@ -883,28 +1220,35 @@ void setup() {
         if(eject&&!start&&transfer_mode==Transfer::Usb){msc.mediaPresent(false);host_ejected=true;}
         return true;});
     if(sd_ok&&card.sectorSize()==512&&start_reader()){usb_sector_count=card.numSectors();if(!msc.begin(usb_sector_count,512))usb_sector_count=0;}msc.mediaPresent(false);USB.begin();setup_web();
-    lv_init();static lv_color_t draw_buffer[240*20];static lv_disp_draw_buf_t draw;
-    lv_disp_draw_buf_init(&draw,draw_buffer,nullptr,240*20);static lv_disp_drv_t drv;lv_disp_drv_init(&drv);drv.hor_res=240;drv.ver_res=240;drv.draw_buf=&draw;
-    drv.flush_cb=[](lv_disp_drv_t* d,const lv_area_t* a,lv_color_t* pixels){
-        if(!display_dark) {
-            const int width=lv_area_get_width(a),height=lv_area_get_height(a);
-            // Partial rendering owns a disposable 20-row buffer until flush_ready.
-            auto origin=board::turn_tile(a->x2,a->y2,pixels,width*height);
-            BusLock lock;
-            display->draw16bitRGBBitmap(origin.x,origin.y,
-                reinterpret_cast<uint16_t*>(pixels),width,height);
-        }
-        lv_disp_flush_ready(d);
-    };
-    lv_disp_drv_register(&drv);
+    lv_init();
+    if(!registerFramebuffer()){
+        lcdUnavailable=true;
+        ledcWrite(2,0);
+        // No UI to supervise charging. Retain the work hold until restart.
+        lcdHoldAttempt=millis();
+        lcdFaultHold=board::power_begin_work();
+        board::Diagnostics.printf("LCD_FB init_failed=1 hold=%d disconnect_usb=1\n",lcdFaultHold);
+        return;
+    }
+    HW_LCD(board::Diagnostics.printf("LCD_FB init=1 psram=2x115200 free=%u largest=%u\n",
+        unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)));)
     static lv_indev_drv_t input;lv_indev_drv_init(&input);input.type=LV_INDEV_TYPE_POINTER;
-    input.read_cb=[](lv_indev_drv_t*,lv_indev_data_t*data){data->state=LV_INDEV_STATE_RELEASED;if(display_dark)return;Wire.beginTransmission(0x15);Wire.write(0x02);
-        if(Wire.endTransmission(false)!=0||Wire.requestFrom(0x15,5)!=5)return;
+    input.read_cb=[](lv_indev_drv_t*,lv_indev_data_t*data){data->state=LV_INDEV_STATE_RELEASED;Wire.beginTransmission(0x15);Wire.write(0x02);
+        const bool received=Wire.endTransmission(false)==0&&Wire.requestFrom(0x15,5)==5;
+        pc::note_touch(received);
+        if(!received)return;
         uint8_t touches=Wire.read(),xh=Wire.read(),xl=Wire.read(),yh=Wire.read(),yl=Wire.read();
-        if(touch_wake_guard){if(!touches)touch_wake_guard=false;return;}
         const int raw_x=((xh&15)<<8)|xl, raw_y=((yh&15)<<8)|yl;
         board::DisplayPoint point{};
         const bool pressed=touches && board::touch_to_display(raw_x,raw_y,point);
+        if(touch_wake_guard){if(!touches)touch_wake_guard=false;return;}
+        if(display_dark){
+            if(!pressed)return;
+            // The callback only records input. Policy is updated once in loop().
+            idle_touch_seen=true;
+            return;
+        }
+        if(pressed)idle_touch_seen=true;
         if(pressed){data->point.x=point.x;data->point.y=point.y;data->state=LV_INDEV_STATE_PRESSED;}
 #if MYLO_DIAGNOSTICS
         static bool was_pressed=false;
@@ -915,7 +1259,7 @@ void setup() {
         }
 #endif
     };lv_indev_drv_register(&input);
-    message=camera_ok?(sd_ok?"Готово":"Нет карты SD"):"OV5640 не найдена";
+    message=camera_ok?(sd_ok?"Готово":(mounted?"Проверьте SD на ПК":"Нет карты SD")):"OV5640 не найдена";
     if(date_needs_setting)message+=" / задайте дату для штампа";
     if(sleep_wake.abort_reason!=board::SleepAbort::None)message="Сон отменён: выполнен перезапуск";
     device_ui.create();last_tick=millis();
@@ -923,27 +1267,47 @@ void setup() {
     board::Diagnostics.printf("BOOT_SLEEP startup reset_reason=%lu wakeup_cause=%lu ext0_wakeup=%d sequence=%lu clock_valid=%d abort_reason=%lu sleep_enabled=1\n",(unsigned long)sleep_wake.reset_reason,(unsigned long)sleep_wake.wakeup_cause,sleep_wake.boot_wakeup,(unsigned long)sleep_wake.sequence,clock_set,(unsigned long)sleep_wake.abort_reason);
     board::Diagnostics.printf("MYLO V1.2 diagnostic=%d PSRAM=%u camera=%d AF=%d SD=%d rotation=%u camera_preview_rotation=270\n",bool(MYLO_DIAGNOSTICS),ESP.getPsramSize(),camera_ok,autofocus_ok,sd_ok,board::display_rotation);
     board::Diagnostics.printf("DISPLAY_POWER dark=%d supervised=1 timer_usb_wake=%d\n",display_dark,timer_usb_wake);
+    const auto sd=board::sleep_diagnostics();
+    board::Diagnostics.printf("SLEEP_DIAG valid=%d probes=%lu no_usb_sleep=%lu usb=%lu errors=%lu last_exit=%lu\n",sd.valid,(unsigned long)sd.probes,(unsigned long)sd.no_usb_sleep,(unsigned long)sd.usb,(unsigned long)sd.errors,(unsigned long)sd.last_exit);
 }
 void loop() {
+    if(lcdUnavailable){
+        board::power_tick();
+        if(!lcdFaultHold&&uint32_t(millis()-lcdHoldAttempt)>=250){
+            lcdHoldAttempt=millis();
+            lcdFaultHold=board::power_begin_work();
+        }
+        const auto power=board::power_status();
+        board::usb_link_tick(power);
+        if((!power.available||power.source==PowerSource::Usb)&&board::usb_link_attached())board::Diagnostics.tick();
+        yield();
+        return;
+    }
+    if(quarantined&&capture_job.join(0)){
+        free(capture_job.dest);capture_job={};
+        quarantined=false;release_frame();
+    }
     uint32_t now=millis(),elapsed=now-last_tick;last_tick=now;lv_tick_inc(elapsed);capture_controller.tick(elapsed);
+    bool idle_user_activity=false;
     bool sleep_requested=false;
     const auto boot_event=boot_button.tick(now,digitalRead(0)==LOW,sleep_block_reason()==nullptr);
     switch(boot_event) {
-        case BootButtonEvent::Pressed:++boot_presses;if(display_dark)wake_charge_display("boot_press");board::Diagnostics.printf("BOOT_INPUT gpio=0 down presses=%lu sleep_enabled=1\n",(unsigned long)boot_presses);break;
+        case BootButtonEvent::Pressed:++boot_presses;idle_user_activity=true;if(display_dark)wake_charge_display("boot_press");board::Diagnostics.printf("BOOT_INPUT gpio=0 down presses=%lu sleep_enabled=1\n",(unsigned long)boot_presses);break;
         case BootButtonEvent::Released:++boot_releases;board::Diagnostics.printf("BOOT_INPUT gpio=0 up releases=%lu\n",(unsigned long)boot_releases);break;
         case BootButtonEvent::HoldReady:message="Отпустите BOOT для сна";device_ui.show(UiScreen::Viewfinder);board::Diagnostics.println("BOOT_SLEEP hold_ready release_required=1");break;
-        case BootButtonEvent::SleepRequested:++boot_releases;sleep_requested=true;break;
+        case BootButtonEvent::SleepRequested:device_ui.cancel_timer();++boot_releases;sleep_requested=true;break;
         case BootButtonEvent::Rejected:board::Diagnostics.printf("BOOT_SLEEP rejected reason=%s\n",sleep_block_reason()?sleep_block_reason():"gesture_was_busy");message="Сон недоступен: устройство занято";break;
         default:break;
     }
     static bool raw=true,stable=true;static uint32_t changed=0;
     bool pressed=digitalRead(KEY1);if(pressed!=raw){raw=pressed;changed=now;}
     if(now-changed>=35&&stable!=raw){stable=raw;
-        if(!stable){++button_presses;board::Diagnostics.printf("IO17 down presses=%lu\n",(unsigned long)button_presses);if(!display_dark)device_ui.shutter();}
+        if(!stable){++button_presses;idle_user_activity=true;board::Diagnostics.printf("IO17 down presses=%lu\n",(unsigned long)button_presses);if(!display_dark)device_ui.shutter();}
         else{++button_releases;board::Diagnostics.printf("IO17 up releases=%lu\n",(unsigned long)button_releases);}}
     board::wifi_scan_tick();
     board::power_tick();
     const auto power=board::power_status();
+    pc::note_battery(power);
     static ChargeSound charge_sound;
     if(charge_sound.update(power)) {
         const auto settings=backend.settings();
@@ -980,6 +1344,7 @@ void loop() {
     const bool link_ready=(!power.available || power.source==PowerSource::Usb) && board::usb_link_attached();
     const bool pc_owned=pc::tick(link_ready);
     if(!pc_owned && link_ready)board::Diagnostics.tick();
+    idle_export.tick(board::Diagnostics,link_ready && !pc_owned);
     if(transfer_mode==Transfer::Wifi)server.handleClient();
     if(!pc_owned && board::Diagnostics.available()) {
         const int input=board::Diagnostics.read();
@@ -1053,6 +1418,8 @@ void loop() {
             board::wifi_log_status();
             board::power_log_status();
             board::usb_link_log_status();
+            board::Diagnostics.printf("IDLE_TRACE count=%u dropped=%lu\n",unsigned(idle_trace.size()),(unsigned long)idle_trace.dropped());
+            idle_export.start(idle_trace);
             board::Diagnostics.printf("MSC active=%d sectors=%lu read=%lu errors=%lu writes_rejected=%lu last_lba=%lu ejected=%d\n",
                 transfer_mode==Transfer::Usb,(unsigned long)usb_sector_count,(unsigned long)msc_reads.load(),
                 (unsigned long)msc_errors.load(),(unsigned long)msc_writes.load(),(unsigned long)msc_last_lba.load(),int(host_ejected.load()));
@@ -1099,7 +1466,7 @@ void loop() {
     };
     for(const auto command:capture_controller.commands())switch(command.kind){
         case CommandKind::Focus:announce_capture("Держите камеру");if(!autofocus_ok||autofocus.Focus_Test()!=0)capture_controller.focus_result(command.operation,false);else focus_gate.start(command.operation,millis());break;
-        case CommandKind::Capture:{announce_capture("Держите камеру");auto*s=esp_camera_sensor_get();bool configured=s->set_framesize(s,FRAMESIZE_QSXGA)==0;
+        case CommandKind::Capture:{announce_capture("Держите камеру");auto*s=esp_camera_sensor_get();bool configured=s&&s->set_framesize(s,FRAMESIZE_QSXGA)==0;
             if(configured){for(int i=0;i<2;++i){auto*f=esp_camera_fb_get();if(f)esp_camera_fb_return(f);}held_frame=esp_camera_fb_get();}
             bool ok=configured&&held_frame&&held_frame->format==PIXFORMAT_JPEG&&held_frame->width==resolution[FRAMESIZE_QSXGA].width&&held_frame->height==resolution[FRAMESIZE_QSXGA].height;
             ok=ok&&held_frame->buf&&held_frame->len>=4&&held_frame->buf[0]==0xff&&held_frame->buf[1]==0xd8&&
@@ -1115,49 +1482,71 @@ void loop() {
             break;}
         case CommandKind::Save:{
             const auto save_start=millis();
-            BandJob job;
+            auto& job=capture_job;job={};
+            // Release preview-only PSRAM before allocating the correction buffer.
+            grid::invalidate(false);
             if(held_frame)job.start(*held_frame);
-            announce_capture("Запись на SD");uint32_t highest=0;{BusLock lock;File dir=card.open("/DCIM/100MYLO");for(String name=dir.getNextFileName();name.length();name=dir.getNextFileName())highest=std::max(highest,parse_number(name));}
-            // Do not associate a stale sidecar with a reused number.
-            {BusLock lock;while(highest<999999&&card.exists(photo_path(highest+1)+".date"))++highest;}
+            announce_capture("Запись на SD");unsigned highest=0;
+            bool scanned=false;
+            {BusLock lock;CardFiles files;scanned=sd_ok&&files.scan(0,&highest);}
             const auto id=highest+1;
-            bool ok=held_frame&&highest<999999&&save_bytes(photo_path(id),held_frame->buf,held_frame->len);
-            if(ok)gallery_index.mark(id);
-            message=ok?"Сохранено":"Ошибка записи";
-            auto stamp=shoot_date_text(frame_date);
-            if(ok&&!stamp.empty()&&!save_bytes(photo_path(highest+1)+".date",reinterpret_cast<const uint8_t*>(stamp.data()),stamp.size()))
-                message="Сохранено без даты";
-            board::Diagnostics.printf("ORIGINAL saved=%d ms=%lu\n",ok,(unsigned long)millis());
-            job.join(ok);
+            CardFiles files;
+            shot::CaptureWrite<CardFiles> tx(files,id);
+            const auto stamp=shoot_date_text(frame_date);
+            bool ok=false;
+            {
+                BusLock lock;
+                if(scanned&&held_frame&&highest<999999&&card.clean_root()){
+                    ok=tx.begin(held_frame->buf,held_frame->len);
+                    if(ok&&!stamp.empty())ok=tx.stamp(stamp);
+                }
+                if(!ok)sd_ok=false;
+            }
+            board::Diagnostics.printf("ORIGINAL verified=%d ms=%lu\n",ok,(unsigned long)millis());
+            if(!job.join(pdMS_TO_TICKS(5000))){
+                // Preserve the static job and borrowed frame until a late ACK.
+                quarantined=true;sd_ok=false;
+                message="Проверьте SD, обработка зависла";
+                capture_controller.save_result(command.operation,false);
+                break;
+            }
             uint8_t* corrected=job.dest;
             size_t corrected_size=0;
             bool copy_error=false;
+            const auto effects=backend.settings();
+            const bool render=effects.filter!=FilterId::Clean||effects.shakal||effects.date_stamp;
             if(ok){
                 announce_capture("Обработка");
                 const uint32_t started=millis();
                 const auto& stats=job.stats;
                 const size_t n=job.n;
                 if(n&&stats.useful()){
-                    const String path=String("/DCIM/100MYLO/")+photo_filename({id,1}).c_str();
-                    if(save_bytes(path,corrected,n))corrected_size=n;
-                    else copy_error=true;
+                    corrected_size=n;
+                }
+                if(!render&&corrected_size){
+                    BusLock lock;
+                    if(!tx.copy(corrected,n,revision::recipe(Effects{},0,true)))copy_error=true;
                 }
                 board::Diagnostics.printf("BANDS id=%lu valid=%d mean=%d evidence=%d bytes=%lu ms=%lu\n",
                     (unsigned long)id,n!=0,stats.mean(),stats.evidence,(unsigned long)corrected_size,(unsigned long)(millis()-started));
                 board::Diagnostics.printf("SAVE_CHECK id=%u compute=%u original_crc=%08x copy_crc=%08x\n",unsigned(id),unsigned(job.elapsed),
                     unsigned(esp_crc32_le(0,held_frame->buf,held_frame->len)),corrected_size?unsigned(esp_crc32_le(0,corrected,corrected_size)):0);
                 if(!corrected_size){free(corrected);corrected=nullptr;}
-                message="Сохранено";
             }
             release_frame();
-            const auto effects=backend.settings();if(ok&&(effects.filter!=FilterId::Clean||effects.shakal||effects.date_stamp)) {
+            if(ok&&render) {
                 announce_capture("Сохраняем копию");
-                if(!backend.save_effects(id,effects,corrected,corrected_size))copy_error=true;
-                message="Сохранено";
+                if(!backend.save_effects(tx,id,effects,corrected,corrected_size))copy_error=true;
             }
-            free(corrected);
+            free(corrected);job.dest=nullptr;
+            if(ok){
+                BusLock lock;ok=tx.finish();
+                if(ok)gallery_index.mark(id);
+                else sd_ok=false;
+            }
             board::Diagnostics.printf("SAVE_DONE id=%u total_ms=%u at=%u ok=%d copy_error=%d\n",unsigned(id),unsigned(millis()-save_start),unsigned(millis()),ok,copy_error);
-            if(copy_error)message="Оригинал сохранён; ошибка копии";
+            message=!ok?"Проверьте SD на ПК":copy_error?"Сохранён только оригинал":"Сохранено";
+            board::Diagnostics.printf("SAVE_MEM heap=%u psram=%u stack=%u\n",unsigned(ESP.getFreeHeap()),unsigned(ESP.getFreePsram()),unsigned(uxTaskGetStackHighWaterMark(nullptr)));
             capture_controller.save_result(command.operation,ok);
             // Advance LVGL past the synchronous write before starting the notice timer.
             now=millis();lv_tick_inc(now-last_tick);last_tick=now;
@@ -1167,7 +1556,8 @@ void loop() {
     }
     if(capture_controller.state()==CaptureState::FocusFailed)message="Нет фокуса: повторите снимок";
     if(capture_power_work&&!backend.capture_busy()){capture_power_work=false;board::power_end_work();}
-    if(!display_dark){lv_timer_handler();static uint32_t refreshed=0;if(now-refreshed>150){device_ui.refresh();refreshed=now;}}
+    lv_timer_handler();
+    if(!display_dark){static uint32_t refreshed=0;if(now-refreshed>150){device_ui.refresh();refreshed=now;}}
     // LCD and microSD share SPI. Finish every tile after the busy overlay is
     // gone before Windows can issue the first READ10. Report only when idle.
     if(usb_publish_pending && !display_dark && transfer_mode==Transfer::Usb){
@@ -1177,7 +1567,84 @@ void loop() {
         msc_publish_ms=millis();
         msc.mediaPresent(true);
     }
-    if(sleep_requested)request_display_off_or_sleep();
+    if(sleep_requested){
+#if !MYLO_IDLE_POLICY
+        request_display_off_or_sleep();
+#endif
+    }
+#if MYLO_IDLE_POLICY
+    {
+        mylo::idle::Inputs in;
+        in.power=power;
+        in.user=idle_user_activity||idle_touch_seen;
+        in.bootHold=false;
+        in.dark=display_dark;
+        in.updateActive=MYLO_UPDATE_ACTIVE();
+        const auto idle_block=sleep_block_reason();
+        in.sleepReady=idle_block==nullptr && digitalRead(0)!=LOW;
+        if(capture_power_work)in.work|=mylo::idle::Capture;
+        if(transfer_mode!=Transfer::None)in.work|=mylo::idle::Usb;
+        if(board::wifi_scan_active())in.work|=mylo::idle::Wifi;
+        if(board::audio_busy())in.work|=mylo::idle::Audio;
+        if(board::power_charge_test_active())in.work|=mylo::idle::Settings;
+        if(capture_controller.state()==CaptureState::Focusing || capture_controller.state()==CaptureState::Capturing ||
+           capture_controller.state()==CaptureState::Saving)in.work|=mylo::idle::Capture;
+        if(grid::job||readers.busy()||read_timeout||card.close_failed||pc_file_active()||quarantined||
+           (read_requests&&uxQueueMessagesWaiting(read_requests))||
+           (read_results&&uxQueueMessagesWaiting(read_results)))in.work|=mylo::idle::SdWrite;
+        const auto decision=idle_policy.update(now,in);
+        const bool wake_safety=power.control_error||(power.faults_valid&&power.fault_current)||
+            power.charge==ChargeState::Fault||power.usb_charge_state==UsbChargeState::Fault||
+            power.usb_charge_state==UsbChargeState::TimedOut||!power.available||!power.adc_valid||
+            (display_dark&&display_loss_wait&&std::uint32_t(now-display_loss_since)>=5000);
+        const char* policy_wake_reason=mylo::idle::wake_reason(wake_safety,decision.consumeInput);
+        if((decision.consumeInput||wake_safety)&&display_dark)wake_charge_display(policy_wake_reason);
+        mylo::idle::RuntimeState state;
+        state.displayDark=display_dark;
+        state.chargeDark=idle_charge_dark.active();
+        state.sleepReady=in.sleepReady;
+        const auto applied=idle_runtime.apply(decision.action,state);
+        idle_trace_record(now,power,in,decision.action,applied.output,idle_block);
+        idle_touch_seen=false;
+        mylo::idle::SleepAttemptGate sleep_attempt_gate;
+        if(applied.output==mylo::idle::Output::BlankDisplay){
+            wake_ui_state.begin(device_ui.screen());
+            display_dark=true;display_loss_wait=false;idle_charge_dark.clear();
+            {BusLock lock;ledcWrite(2,0);display->displayOff();}
+            board::Diagnostics.println("DISPLAY_POWER dark=1 source=idle_policy deep_sleep=0");
+        }else if(applied.output==mylo::idle::Output::WakeDisplay){
+            wake_charge_display(policy_wake_reason);
+        }else if(applied.output==mylo::idle::Output::RequestDeepSleep){
+            if(sleep_attempt_gate.claim())request_boot_sleep();
+            // Deep sleep does not return. Any return is a rejected preparation,
+            // including wake-arm failure while the display is still dark and
+            // all sleep blockers remain clear.
+            mylo::idle::handle_sleep_return(idle_policy,idle_runtime,millis(),display_dark,
+                                             idle_sleep_wake,"idle_sleep_rejected");
+        }
+        if(boot_event==BootButtonEvent::SleepRequested){
+            if(in.sleepReady&&!in.updateActive){
+                if(sleep_attempt_gate.claim())request_boot_sleep();
+            }else {
+                message="Сон недоступен: устройство занято";
+            }
+            mylo::idle::handle_sleep_return(idle_policy,idle_runtime,millis(),display_dark,
+                                             idle_sleep_wake,"idle_sleep_rejected");
+        }
+    }
+#endif
     charge_display_tick(millis(),board::power_status());
+    grid::reap();
+    if(display_dark||device_ui.screen()!=UiScreen::Gallery){
+        if(grid::job)grid::cancel();
+    }else{
+        bool allowed=!pc_owned&&!usb_publish_pending&&!capture_power_work&&!held_frame&&!card.close_failed&&
+            !readers.revoked&&!read_timeout&&!board::power_charge_test_active()&&
+            !board::wifi_scan_active()&&!MYLO_UPDATE_ACTIVE()&&!sleep_requested&&
+            power.available&&!power.control_error&&!(power.faults_valid&&power.fault_current);
+        HW_LCD(if(diagnostic_focus_active)allowed=false;)
+        device_ui.gallery_tick(allowed);
+    }
+    HW_LCD(lcdtrace::poll(board::Diagnostics,link_ready&&!pc_owned);)
     delay(transfer_mode==Transfer::Pc?1:2);
 }

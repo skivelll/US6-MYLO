@@ -77,6 +77,9 @@ int main(){
         const auto number=photos[0].id;
         auto frame=backend->preview(number,settings);CHECK(frame.width>0);CHECK(!frame.pixels.empty());
         CHECK(backend->save_copy(number,settings));
+        CHECK(backend->has_edit(number));
+        CHECK(!backend->edit_frame(number).pixels.empty());
+        CHECK(!backend->has_edit(number+1));
         std::size_t jpeg_count=0;for(const auto& entry:fs::directory_iterator(card.root/"DCIM/100MYLO"))
             if(entry.path().extension()==".JPG") ++jpeg_count;
         CHECK(jpeg_count==2); // original plus the single current derivative
