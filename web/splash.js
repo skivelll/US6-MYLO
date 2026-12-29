@@ -15,10 +15,10 @@ host.innerHTML='<style>'+
 '@media(max-width:760px){#splash .sgrid{grid-template-columns:1fr;gap:10px}#splash .sdisplay{position:static}#splash .sframe{padding:14px;gap:8px}#splash canvas{width:min(230px,100%)}#splash .sfields{padding:12px}#splash .sdisplay .row{margin:8px 0}}'+
 '</style>'+
 '<div class="sgrid"><div class="sdisplay">'+
-'<div class="sframe"><canvas width="240" height="240" aria-label="Заставка 240 × 240"></canvas>'+
-'<small id="sp-hint">240 × 240 · Перетащите фото сюда</small><button id="sp-play">▶ Проверить запуск</button></div>'+
-'<div class="row"><button id="sp-bin" class="hot">Скачать для симулятора</button><button id="sp-png">PNG ↓</button></div>'+
-'<small>Файл mylo.mys содержит готовую заставку. Для дальнейшего редактирования сохраните проект в JSON.</small>'+
+ '<div class="sframe"><canvas width="240" height="240" aria-label="Заставка 240 × 240"></canvas>'+
+ '<small id="sp-hint">240 × 240 · Перетащите фото сюда</small><button id="sp-play">▶ Проверить запуск</button><button id="sp-upload" class="hot" data-demo-only>Загрузить в виртуальную камеру</button></div>'+
+'<div class="row"><button id="sp-bin" class="hot" data-demo-only>Скачать для симулятора</button><button id="sp-png">PNG ↓</button></div>'+
+'<small data-demo-only>Файл mylo.mys предназначен для симулятора.</small>'+
 '<small class="smsg" role="status" id="sp-msg"></small></div>'+
 '<div class="sfields"><h3>Заставка запуска</h3>'+
 '<label>Вариант<select id="sp-list"></select></label>'+
@@ -36,12 +36,13 @@ host.innerHTML='<style>'+
 '<label>Длительность<output></output><input type="range" min="300" max="3000" step="100" id="sp-ms"></label>'+
 '<div class="row"><input hidden type="file" id="sp-project" accept=".json"><button id="sp-export">Экспорт JSON</button><button id="sp-import">Импорт JSON</button></div></div></div>';
 const el=k=>host.querySelector('#sp-'+k),screen=host.querySelector('canvas'),ctx=screen.getContext('2d',{willReadFrequently:true});
-const frame=host.querySelector('.sframe'),key='mylo.splash.1';
+const frame=host.querySelector('.sframe'),key='mylo.splash.1',virtualKey='mylo.virtual.splash.1';
 const defaults={bg:'#fff8ed',ink:'#b72e54',text:'',logo:true,cat:true,font:0,size:24,tx:120,ty:174,zoom:100,x:0,y:0,ms:1000};
 const make=(name,values)=>({type:'MYLO-splash',version:1,name,options:{...defaults,...values},photo:''});
-const themes=[make('Фирменная',{}),make('Для Юли',{bg:'#ffd2dc',text:'Привет, Юля!',ms:1500}),
- make('Ночной кадр',{bg:'#272138',ink:'#ffe489',text:'Сними момент',logo:false,font:2,size:23,ty:164,ms:1200}),
- make('Персик',{bg:'#ffc49a',ink:'#462846',text:'Поймай свет',cat:false,font:3,size:29,ty:120})];
+const themes=[make('Классическая US6:MYLO',{}),make('Привет, Юля!',{bg:'#ffd2dc',text:'Привет, Юля!',ms:1500}),
+ make('Юля, улыбнись!',{bg:'#ffe6a8',ink:'#6d3154',text:'Юля, улыбнись!',font:1,size:22,ty:164,ms:1300}),
+ make('Кошка · минимализм',{bg:'#fffdf8',ink:'#272138',logo:false,text:'MYLO',cat:true,font:0,size:20,ty:196}),
+ make('Камера 2003',{bg:'#272138',ink:'#ffe489',text:'Сними момент',logo:false,font:2,size:23,ty:164,ms:1200})];
 const custom=themes.length;
 const fields=Object.keys(defaults);
 function checked(p){
@@ -61,7 +62,7 @@ function checked(p){
  }
  return clean;
 }
-function status(msg){el('msg').textContent=msg}
+function status(msg,demo=false){el('msg').toggleAttribute('data-demo-only',demo);el('msg').textContent=msg}
 try{
  const saved=JSON.parse(localStorage.getItem(key)||'[]');
  if(!Array.isArray(saved)||saved.length>12)throw Error();
@@ -113,6 +114,18 @@ function draw(){
  for(const [k,v] of [['size',t.size+' px'],['zoom',t.zoom+'%'],['ms',(t.ms/1000).toFixed(1).replace('.',',')+' с']])
   el(k).previousElementSibling.textContent=v;
  screen.style.cursor=picture?'grab':'default';
+}
+function virtualStatus(){
+ try{
+   const saved=JSON.parse(localStorage.getItem(virtualKey)||'null');
+   if(saved?.name){
+    const duration=saved.options?.ms;
+    if(!Number.isInteger(duration)||duration<300||duration>3000||duration%100)throw Error();
+    const name=saved.name.trim();
+    if(!name||name.length>40||/[\x00-\x1f]/.test(name))throw Error();
+    status('В виртуальной камере · '+name+' · '+(duration/1000).toFixed(1).replace('.',',')+' с',true);
+   }
+  }catch{status('Виртуальная камера недоступна',true)}
 }
 function show(p,img,selected){
  ++token;index=selected;picture=img;photo=p.photo;
@@ -262,6 +275,14 @@ el('bin').onclick=()=>{
  }
  v.setUint32(bytes.length-4,~crc,true);
  download('mylo.mys',new Blob([bytes],{type:'application/octet-stream'}));
+ };
+el('upload').onclick=()=>{
+ try{
+  const p=snapshot(themes[index]?.name||'Моя заставка');
+  localStorage.setItem(virtualKey,JSON.stringify({name:p.name,options:p.options,photo:p.photo}));
+  status('Загружено в виртуальную камеру · перезапустите её для проверки',true);
+ }catch{status('Не удалось загрузить заставку в виртуальную камеру',true)}
 };
 show(themes[0],null,0);
+virtualStatus();
 })();

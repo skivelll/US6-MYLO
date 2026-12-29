@@ -99,8 +99,41 @@ struct Tables {
         dc[1].init(layout+354);ac[1].init(layout+387);
     }
 };
+// The calibrated profile stays fixed. Select a conservative strength only
+// when independent interleaved row groups both predict reduced residual.
+struct StrengthAnalysis {
+    static constexpr int weights[]={32,48,64,80,96,112,128,155,192,240,310};
+    int64_t score[2][sizeof(weights)/sizeof(weights[0])]{};
+    unsigned support[2]{};
+    void observe(int half,int column,int previous,const int* values){
+        if(previous>=0)return;
+        constexpr int horizontal[]={0,1,5,6,14,15,27,28};
+        ++support[half];
+        for(unsigned i=1;i<8;++i){
+            int ac=values[horizontal[i]];
+            if(ac < -8)ac=-8;if(ac>8)ac=8;
+            for(unsigned j=0;j<sizeof(weights)/sizeof(weights[0]);++j){
+                int v=offset_q8[column*8+i]*(previous<=-50?weights[j]:(-previous*weights[j])/50);
+                int c=(v+(v<0?-32768:32768))/65536;
+                score[half][j]+=int64_t(c)*(2*ac-c);
+            }
+        }
+    }
+    int choose() const {
+        if(support[0]<128||support[1]<128)return 0;
+        int64_t best=0;
+        for(unsigned j=0;j<sizeof(weights)/sizeof(weights[0]);++j){
+            if(score[0][j]<=128||score[1][j]<=128)continue;
+            const auto total=score[0][j]+score[1][j];if(total>best)best=total;
+        }
+        if(!best)return 0;
+        for(unsigned j=0;j<sizeof(weights)/sizeof(weights[0]);++j)
+            if(score[0][j]>128&&score[1][j]>128&&10*(score[0][j]+score[1][j])>=9*best)return weights[j];
+        return 0;
+    }
+};
 inline bool block(Reader& r,Writer& w,const Huffman& dc,const Huffman& ac,
-                  int column,int& previous,int& written,int& dc_sum,int& evidence){
+                  int column,int& previous,int& written,int& dc_sum,int& evidence, int strength, StrengthAnalysis* analysis,int half){
     // Chroma is unchanged. Forward its code and magnitude bits without
     // expanding to 64 coefficients or scanning the zero tail again.
     if(column<0){
@@ -136,7 +169,8 @@ inline bool block(Reader& r,Writer& w,const Huffman& dc,const Huffman& ac,
         dc_sum+=previous;
         values[0]=previous;
         // Q[0]=12. Block mean = 128 + DC*12/8. Fade out for bright blocks.
-        const int weight=previous<=-50?310:previous>=0?0:(-previous*310)/50;
+        if(analysis)analysis->observe(half,column,previous,values);
+        const int weight=previous<=-50?strength:previous>=0?0:(-previous*strength)/50;
         constexpr int horizontal[]={0,1,5,6,14,15,27,28};
         for(int i=0;i<8;++i){
             int v=offset_q8[column*8+i]*weight;
@@ -163,13 +197,13 @@ inline bool block(Reader& r,Writer& w,const Huffman& dc,const Huffman& ac,
     return w.valid;
 }
 struct Stats {
-    int dc_sum=0,evidence=0;
+    int dc_sum=0,evidence=0,strength=0;
     int mean() const {return 128+dc_sum*3/(320*240*2);}
-    bool useful() const {return mean()<=60 && evidence>0;}
+    bool useful() const {return strength>0 && evidence>0;}
 };
-inline size_t correct(const uint8_t* src,size_t length,uint8_t* dest,size_t capacity,
-                      Stats& stats,void (*yield_row)()=nullptr){
-    stats={};
+inline size_t correct_pass(const uint8_t* src,size_t length,uint8_t* dest,size_t capacity,
+                      Stats& stats,void (*yield_row)(),int strength,StrengthAnalysis* analysis,bool (*keep_going)(void*),void* context){
+    stats={};stats.strength=strength;
     if(!src||!dest||length<626||src[0]!=255||src[1]!=216)return 0;
     size_t pos=2;
     while(length-pos>=4&&src[pos]==255&&(src[pos+1]&0xf0)==0xe0){
@@ -191,11 +225,12 @@ inline size_t correct(const uint8_t* src,size_t length,uint8_t* dest,size_t capa
     Writer w{dest+pos,dest+capacity};
     int previous=0,written=0;
     for(int y=0;y<240;++y){
+        if(keep_going && !keep_going(context))return 0;
         for(int x=0;x<320;x+=2){
             for(int i=0;i<4;++i){
                 const int chroma=i>=2;
                 if(!block(r,w,tables.dc[chroma],tables.ac[chroma],chroma?-1:x+i,previous,written,
-                          stats.dc_sum,stats.evidence))return 0;
+                          stats.dc_sum,stats.evidence,strength,analysis,(y/8)%2))return 0;
             }
         }
         if(yield_row && y%8==7)yield_row();
@@ -206,4 +241,15 @@ inline size_t correct(const uint8_t* src,size_t length,uint8_t* dest,size_t capa
     *w.p++=255;*w.p++=217;
     return size_t(w.p-dest);
 }
+inline size_t correct(const uint8_t* src,size_t length,uint8_t* dest,size_t capacity,
+                      Stats& stats,void (*yield_row)()=nullptr,bool (*keep_going)(void*)=nullptr,void* context=nullptr){
+    StrengthAnalysis analysis;
+    auto n=correct_pass(src,length,dest,capacity,stats,yield_row,0,&analysis,keep_going,context);
+    if(!n)return 0;
+    // Preserve qualified legacy dark-frame behavior exactly.
+    int strength=stats.mean()<=60?310:analysis.choose();
+    if(!strength)return n;
+    return correct_pass(src,length,dest,capacity,stats,yield_row,strength,nullptr,keep_going,context);
 }
+}
+

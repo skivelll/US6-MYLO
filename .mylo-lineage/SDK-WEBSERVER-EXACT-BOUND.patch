@@ -1,0 +1,32 @@
+--- a/Parsing.cpp
++++ b/Parsing.cpp
+@@ -123,6 +123,7 @@
+   // MYLO deletion only: no URL-carried credentials/parameters, no
+   // parser path that reads a mutation body before checking its exact bound.
+   const bool boundedMylo = url.startsWith("/api/v1/photos/");
++  const size_t myloBodyMax = mylo::http_delete_input::bodyLimit({url.c_str(),url.length()});
+   if (boundedMylo && (method != HTTP_POST || hasSearch != -1))
+     return false;
+   const uint32_t myloStart = millis();
+@@ -179,7 +180,7 @@
+             headerName.equalsIgnoreCase(F("Expect"))) return false;
+         if (headerName.equalsIgnoreCase(F("Content-Length"))) {
+           size_t parsed = 0;
+-          if (myloLengthSeen || !length({headerValue.c_str(), headerValue.length()}, parsed)) return false;
++          if (myloLengthSeen || !length({headerValue.c_str(), headerValue.length()}, parsed,myloBodyMax)) return false;
+           myloLengthSeen = true; _clientContentLength = parsed;
+         }
+         if (headerName.equalsIgnoreCase(FPSTR(Content_Type))) {
+@@ -218,10 +219,10 @@
+       size_t plainLength = 0;
+       char* plainBuf = nullptr;
+       if (boundedMylo) {
+-        if (_clientContentLength < 2 || _clientContentLength > mylo::http_delete_input::maxBody) return false;
++        if (_clientContentLength < 2 || _clientContentLength > myloBodyMax) return false;
+         plainBuf = (char*)malloc(_clientContentLength + 1);
+         if (!plainBuf) return false;
+-        if (!mylo::http_delete_input::body(client, plainBuf, _clientContentLength, myloStart, myloNow, myloWait)) {
++        if (!mylo::http_delete_input::body(client, plainBuf, _clientContentLength, myloStart, myloNow, myloWait,myloBodyMax)) {
+           free(plainBuf); return false;
+         }
+         plainLength = _clientContentLength;

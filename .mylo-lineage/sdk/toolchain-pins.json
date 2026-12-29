@@ -1,0 +1,44 @@
+{
+  "espressif32": {
+    "version": "6.5.0",
+    "sha256": "d4d1ca2f37d69019aeb12a0632920ad73416f2c143a60e0a529db1e1897586e7"
+  },
+  "framework-arduinoespressif32": {
+    "version": "3.20014.231204",
+    "sha256": "fa3262cd10e9536428203d2da0ac48e0227862e5cfc0901e13704bc06dbd7f5e"
+  },
+  "tool-esptoolpy": {
+    "version": "1.40501.0",
+    "sha256": "092bd61c2583d5ae523070e2935a10c3954ffa3eb9e5149e54e061cb602d2a3f"
+  },
+  "tool-mkfatfs": {
+    "version": "2.0.1",
+    "sha256": "fb654c870b925e8ece63e3c8255b985d7023583b98c817080d0e7d3b5eec13fe"
+  },
+  "tool-mklittlefs": {
+    "version": "1.203.210628",
+    "sha256": "629dde05c8ff93a2b78b58fa5fc59abd06add8e578bdff58df4b1adcdd46c005"
+  },
+  "tool-mkspiffs": {
+    "version": "2.230.0",
+    "sha256": "3826ffc341a1d38686d27fd8f459dd5ff1b1a908066718ff6e1916dd26913129"
+  },
+  "tool-scons": {
+    "version": "4.40801.0",
+    "sha256": "a9543d5b24b39d0203bc2c4c4e8ae62db6eb8842bd15d09f11d2b7a4628fe4db"
+  },
+  "toolchain-riscv32-esp": {
+    "version": "8.4.0+2021r2-patch5",
+    "sha256": "f356f12bea1fb690f256b88d20521aaeefdf353a8666d48156ae8134f1de9424"
+  },
+  "toolchain-xtensa-esp32s3": {
+    "version": "8.4.0+2021r2-patch5",
+    "sha256": "aefd359be46bdef28033e02d02baf69cdf427d64f149c4cecb9212d02b151267"
+  },
+  "xtensa-esp32s3-elf-g++.exe": "563b3ddf3e21356b8b2d32aa4ae58f1a1e311dd1cba9e2bc963d56bf73aa1c6d",
+  "xtensa-esp32s3-elf-gcc-nm.exe": "a37ad165adfbbb4253fdb85f9538209a93726d02dfda912445571843e8c1699c",
+  "xtensa-esp32s3-elf-gcc.exe": "cefe2b9941ac0829338c56f372ddb9dbd3b30e8320121670a686b8e1cdac911a",
+  "xtensa-esp32s3-elf-ld.exe": "297983b78de53fad4d6b80cbec44a04e2a1824df879b1e57a0d354868aa56afb",
+  "xtensa-esp32s3-elf-nm.exe": "6c1da84992a0988cbf101b75241f6ebc35017e6ad9e8d2953de7d3fccb7cbc6e",
+  "xtensa-esp32s3-elf-objcopy.exe": "26e4a535d5bed65ae2d3af138c97e743531b844a035e5b99b163599592c1fd07"
+}

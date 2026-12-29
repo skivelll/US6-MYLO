@@ -5,9 +5,19 @@
 namespace mylo {
 enum class PowerSource { Unknown, Usb, Battery };
 enum class ChargeState { Unknown, Held, Idle, Precharge, Charging, Complete, Fault };
-enum class UsbChargeState { Off, Waiting, Preparing, Charging, Complete, Paused, Fault, TimedOut };
+enum class UsbChargeState { Off, Waiting, Preparing, Charging, Complete, Paused, Fault, TimedOut, RechargeHold };
 enum class BatteryWarning { Unknown, None, Low };
 enum class ChargeTestResult { None, Running, UserStopped, Completed, Expired, Prerequisite, IoError, ConfigChanged, UsbLost, Fault, Stale, AdcTimeout };
+// Additional cause, separate from the stable pre-R2 result codes in existing logs.
+enum class ChargeEndCause { Unspecified, Completed, UserStop, Timeout, IoError, ConfigChanged,
+    UsbLost, ControllerFault, ThermalRegulation, VoltageCeiling, StaleAdc, AdcTimeout };
+const char* charge_end_cause_text(ChargeEndCause cause);
+// Consumer-facing decision; not an override and not a proof of physical CHG=0.
+enum class ChargeBlockReason { None, HoldUnverified, ControllerFault, FaultLock,
+    MissingAdc, Thermal, NoUsb, Prerequisites, Storage, UnconfirmedCycle,
+    ProfileUnverified, PackUnverified, CommissioningMissing, FullHold,
+    Qualifying, WorkPause, Paused, Timeout };
+const char* charge_block_reason_text(ChargeBlockReason reason);
 struct PowerRegisters {
     std::array<std::uint8_t,0x15> values{};
     bool valid=false, adc_fresh=false, faults_valid=false;
@@ -17,6 +27,9 @@ struct PowerStatus {
     bool available=false, adc_valid=false, charge_inhibited=false, control_error=false;
     bool charge_test_active=false,charging_active=false,automatic_charge_enabled=false;
     bool usb_charge_automatic=false;
+    bool diagnostic_observer=false;
+    bool managed_charge=false;
+    ChargeBlockReason charge_block=ChargeBlockReason::None;
     std::uint32_t usb_charge_session=0;
     UsbChargeState usb_charge_state=UsbChargeState::Off;
     std::uint32_t charge_test_remaining_ms=0;

@@ -1,4 +1,7 @@
 #include "mylo/gallery.hpp"
+#include "album_files.hpp"
+#include "mylo/edit_view.hpp"
+#include "../firmware/column_fix.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
@@ -45,6 +48,54 @@ std::vector<std::uint8_t> read(const fs::path& file) {
     return stream ? bytes : std::vector<std::uint8_t>{};
 }
 }
+// Rebuild from sensor bytes on every save. Never feed an EDIT back into
+// correction. A matching OV5640 scan is the raw camera orientation.
+static bool prepare_sensor(std::vector<uint8_t>& bytes,unsigned& turns){
+    if(bytes.size()<626)return false;
+    std::vector<uint8_t> corrected(bytes.size()+262144);
+    bands::Stats stats;
+    auto n=bands::correct(bytes.data(),bytes.size(),corrected.data(),corrected.size(),stats);
+    if(!n)return false;
+    if(!exif_orientation(bytes))turns=(turns+3)%4;
+    if(!stats.useful())return false;
+    corrected.resize(n);
+    bytes=std::move(corrected);
+    return true;
+}
+Gallery::Gallery(fs::path root):root_(std::move(root)){recover();}
+bool Gallery::has_edit(std::uint32_t id) const try {
+    revision::AlbumFiles files{root_};
+    revision::Transaction<revision::AlbumFiles> tx(files,id);
+    return revision::edit_candidate(tx);
+}catch(const fs::filesystem_error&){return false;}
+ImageResult Gallery::edit_frame(std::uint32_t id) const try {
+    if(!valid_number(id))return {{},ImageError::InvalidImage};
+    revision::AlbumFiles files{root_};
+    revision::Transaction<revision::AlbumFiles> tx(files,id);
+    auto bytes=read(files.file(tx.jpg));
+    bool raw=false;
+    if(!revision::verify_edit(tx,bytes.data(),bytes.size(),raw))return {{},ImageError::InvalidImage};
+    auto image=decode_jpeg(bytes);
+    if(image&&raw&&!exif_orientation(bytes))image=rotate_counterclockwise(image.image);
+    if(!image)return image;
+    return apply_effects(image.image,Effects{},240);
+}catch(const fs::filesystem_error&){return {{},ImageError::InvalidImage};}
+bool Gallery::recover() const try {
+    revision::AlbumFiles files{root_};
+    const auto dir=files.file(revision::directory);
+    if(!fs::exists(dir))return true;
+    std::vector<unsigned> pending;
+    for(const auto& entry:fs::directory_iterator(dir)){
+        const auto filename=entry.path().filename().string();
+        auto suffix=entry.path().extension().string();
+        if(suffix!=".TXN"&&suffix!=".NEW"&&suffix!=".OLD")continue;
+        if(filename.size()<15)continue;
+        auto id=parse(filename.substr(0,11)+".JPG");
+        if(id)pending.push_back(id);
+    }
+    for(auto id:pending)if(!revision::Transaction<revision::AlbumFiles>(files,id).recover())return false;
+    return true;
+} catch(const fs::filesystem_error&){return false;}
 GalleryPage Gallery::page(std::uint32_t before,std::size_t limit,std::function<bool()> cancelled) const {
     GalleryPage result;
     const auto should_cancel=[&]{return cancelled && cancelled();};
@@ -93,7 +144,8 @@ GalleryPage Gallery::page(std::uint32_t before,std::size_t limit,std::function<b
 }
 ImageResult Gallery::preview(std::uint32_t id,const Effects& effects,int max_edge,unsigned turns) const {
     if(!valid_number(id)) return {{},ImageError::InvalidImage};
-    const auto bytes=read(root_/"DCIM/100MYLO"/(name(id)+".JPG"));
+    auto bytes=read(root_/"DCIM/100MYLO"/(name(id)+".JPG"));
+    prepare_sensor(bytes,turns);
     if(effects.shakal!=Shakal::None) {
         auto jpeg=process_jpeg(bytes,effects,max_edge,turns);
         if(!jpeg) return {{},jpeg.error};
@@ -107,45 +159,21 @@ ImageResult Gallery::preview(std::uint32_t id,const Effects& effects,int max_edg
 ImageResult Gallery::thumbnail(std::uint32_t id,int max_edge) const {return preview(id,Effects{},max_edge);}
 GallerySave Gallery::save_derivative(std::uint32_t id,const Effects& effects,unsigned turns) {
     if(!valid_number(id)) return {{},0,0,GalleryError::NotFound};
-    const auto directory=root_/"DCIM/100MYLO";
-    auto processed=process_jpeg(read(directory/(name(id)+".JPG")),effects,640,turns);
-    if(!processed) return {{},0,0,GalleryError::InvalidImage};
-    std::error_code ec; unsigned highest=0;std::vector<fs::path> old_derivatives;
-    fs::directory_iterator it(directory,ec),end;
-    if(ec) return {{},0,0,GalleryError::Unavailable};
-    for(;it!=end;it.increment(ec)) {
-        if(ec) return {{},0,0,GalleryError::Unavailable};
-        auto filename=it->path().filename().string();
-        const auto derivative=derivative_number(filename,name(id));
-        highest=std::max({highest,derivative,derivative_number(filename,name(id),true)});
-        if(derivative&&it->is_regular_file(ec)&&!ec)old_derivatives.push_back(it->path());
-    }
-    if(ec) return {{},0,0,GalleryError::Unavailable};
-    if(highest>=9999 && old_derivatives.empty()) return {{},0,0,GalleryError::Exhausted};
-    const auto path=directory/(name(id)+"_EDIT_0001.JPG");
-    auto temporary=path; temporary+=".TMP";
-    if(fs::exists(temporary,ec)||ec) return {{},0,0,GalleryError::WriteFailed};
-    std::ofstream output(temporary,std::ios::binary);
-    output.write(reinterpret_cast<const char*>(processed.bytes.data()),static_cast<std::streamsize>(processed.bytes.size()));
-    output.close();
-    if(!output) {fs::remove(temporary,ec);return {{},0,0,GalleryError::WriteFailed};}
-    const auto staged=directory/(name(id)+"_EDIT_0000.JPG");
-    if(fs::exists(staged,ec)||ec){fs::remove(temporary,ec);return {{},0,0,GalleryError::WriteFailed};}
-    fs::rename(temporary,staged,ec);
-    if(ec){fs::remove(temporary,ec);return {{},0,0,GalleryError::WriteFailed};}
-    const auto backup=directory/(name(id)+"_EDIT_9999.JPG");
-    const bool had_current=fs::exists(path,ec)&&!ec;
-    if(ec){fs::remove(staged,ec);return {{},0,0,GalleryError::WriteFailed};}
-    if(had_current){
-        if(fs::exists(backup,ec)||ec){fs::remove(staged,ec);return {{},0,0,GalleryError::WriteFailed};}
-        fs::rename(path,backup,ec);
-        if(ec){fs::remove(staged,ec);return {{},0,0,GalleryError::WriteFailed};}
-    }
-    fs::rename(staged,path,ec);
-    if(ec){if(had_current){std::error_code restore;fs::rename(backup,path,restore);}return {{},0,0,GalleryError::WriteFailed};}
-    for(const auto& old:old_derivatives)if(old!=path)fs::remove(old,ec);
-    if(had_current)fs::remove(backup,ec);
-    return {path,processed.width,processed.height,GalleryError::None};
+    try {
+        revision::AlbumFiles files{root_};
+        revision::Transaction<revision::AlbumFiles> tx(files,id);
+        auto bytes=read(files.file(tx.base+".JPG"));
+        auto original_hash=files.digest(bytes.data(),bytes.size());
+        auto requested=turns;
+        bool corrected=prepare_sensor(bytes,turns);
+        auto processed=process_jpeg(bytes,effects,640,turns);
+        if(!processed)return {{},0,0,GalleryError::InvalidImage};
+        auto status=tx.save(processed.bytes.data(),processed.bytes.size(),revision::recipe(effects,requested,corrected),original_hash);
+        if(status==revision::Result::Conflict)return {{},0,0,GalleryError::Conflict};
+        if(status==revision::Result::RecoveryRequired)return {{},0,0,GalleryError::RecoveryRequired};
+        if(status!=revision::Result::Saved)return {{},0,0,GalleryError::WriteFailed};
+        return {files.file(tx.jpg),processed.width,processed.height,GalleryError::None};
+    } catch(const fs::filesystem_error&){return {{},0,0,GalleryError::WriteFailed};}
 }
 GalleryError Gallery::erase(std::uint32_t id,bool confirmed) {
     if(!confirmed) return GalleryError::ConfirmationRequired;
@@ -163,6 +191,8 @@ GalleryError Gallery::erase(std::uint32_t id,bool confirmed) {
         if(it->is_symlink(ec)||ec||!it->is_regular_file(ec)||ec) continue;
         if(!fs::remove(it->path(),ec)||ec) return GalleryError::WriteFailed;
     }
+    if(ec)return GalleryError::WriteFailed;
+    fs::remove(directory/(name(id)+".M02"),ec);
     if(ec || !fs::remove(original,ec)||ec) return GalleryError::WriteFailed;
     return GalleryError::None;
 }

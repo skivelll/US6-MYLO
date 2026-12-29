@@ -1,0 +1,10 @@
+area,command,exit_code,result,status,evidence
+schema,python -B -m unittest discover -s tests -v,0,JSON schema and report validation included,PASS,host synthetic
+timeout_cancel,python -B -m unittest discover -s tests -v,0,timeout and cancellation tests included,PASS,host synthetic
+retry_reconnect,python -B -m unittest discover -s tests -v,0,retry history and bounded reconnect tests included,PASS,host synthetic
+resource_safe_stop,python -B -m unittest discover -s tests -v,0,duplicate resource and safe stop tests included,PASS,host synthetic
+manual_restricted,python -B -m unittest discover -s tests -v,0,manual confirmation and destructive blocking tests included,PASS,host synthetic
+redaction_reports,python -B -m unittest discover -s tests -v,0,redaction JSON TXT and partial result tests included,PASS,host synthetic
+hardware_boundary,python -B -m unittest discover -s tests -v,0,hardware fixture cannot pass and remains blocked,PASS,host synthetic
+transient_cleanup,PowerShell removal of two __pycache__ .pyc files,0,No bytecode cache or temporary files remain,PASS,package audit
+scope_audit,manual read-only audit of output and product paths,0,no device/network/product writes,PASS,repository boundary

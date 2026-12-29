@@ -1,0 +1,9 @@
+{
+  "fixture_id": "diag-synthetic-readonly-1",
+  "kind": "host",
+  "device": {"available": true, "state": "idle"},
+  "catalog": {"count": 2, "names": ["MYLO_000001.JPG", "MYLO_000002.JPG"]},
+  "integrity": {"algorithm": "sha256", "valid": true},
+  "destructive_capability": {"dataset_id": "fixture-a", "allowed_actions": ["delete"]},
+  "hardware_evidence": "unavailable"
+}

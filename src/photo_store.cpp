@@ -1,4 +1,5 @@
 #include "mylo/photo_store.hpp"
+#include "album_files.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
@@ -62,7 +63,15 @@ SaveResult PhotoStore::save_original(const std::vector<std::uint8_t>& jpeg) {
     output.write(reinterpret_cast<const char*>(jpeg.data()), static_cast<std::streamsize>(jpeg.size()));
     output.flush();
     output.close();
-    if (!output || fs::exists(destination, ec) || ec) {
+    bool verified=false;
+    try {
+        revision::AlbumFiles files{root_};
+        verified=files.hash(std::string(revision::directory)+temporary.filename().string())==
+                 files.digest(jpeg.data(),jpeg.size());
+        // A read-only identity must not prevent capture of the original.
+        revision::Transaction<revision::AlbumFiles>(files,highest+1).source();
+    } catch(const fs::filesystem_error&) { /* report the write failure below */ }
+    if (!output || !verified || fs::exists(destination, ec) || ec) {
         fs::remove(temporary, ec);
         return {StoreError::WriteFailed, {}};
     }

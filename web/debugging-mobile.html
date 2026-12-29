@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>MYLO mobile diagnostics</title><link rel="stylesheet" href="debugging-mobile.css"></head>
+<body>
+<main id="app" aria-live="polite">
+  <header><p class="eyebrow">MYLO · diag.v1</p><h1>Мобильная диагностика</h1><p id="gate" class="notice">Проверка режима диагностики…</p></header>
+  <section class="controls" aria-label="Управление">
+    <button id="run-all" class="primary">Запустить все безопасные тесты</button><button id="stop">Stop</button><button id="json">Скачать JSON</button><button id="txt">Скачать TXT</button>
+  </section>
+  <p id="connection" class="connection">Соединение: неизвестно</p>
+  <section id="steps" class="steps"></section>
+</main>
+<script src="debugging-mobile-fetch-adapter.js"></script><script src="debugging-mobile-adapter.js"></script><script src="debugging-mobile.js"></script><script src="debugging-mobile-bootstrap.js"></script>
+</body></html>

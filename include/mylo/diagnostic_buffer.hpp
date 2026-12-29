@@ -11,7 +11,8 @@ namespace mylo {
 // chunk; logging must never wait for an absent host or consume unbounded RAM.
 class DiagnosticBuffer {
 public:
-    static constexpr std::size_t capacity=4096;
+    // Full status includes five USB traces, power snapshots and up to 15 AP stations.
+    static constexpr std::size_t capacity=12288;
     std::size_t append(const std::uint8_t* bytes,std::size_t count) {
         if(!count) return 0;
         if(!bytes || count>capacity-size_) {

@@ -1,7 +1,7 @@
 #include "mylo/boot_button.hpp"
 namespace mylo {
-void BootButton::begin(std::uint32_t now,bool down) {
-    initialized_=true;raw_=stable_=down;startup_=down;
+void BootButton::begin(std::uint32_t now,bool down,bool consume_wake) {
+    initialized_=true;raw_=down;stable_=startup_=down||consume_wake;
     gesture_=unsafe_=ready_=rejected_=false;
     raw_since_=pressed_since_=now;
 }

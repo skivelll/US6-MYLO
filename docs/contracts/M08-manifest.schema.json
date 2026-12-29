@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "product",
+    "board_id",
+    "chip",
+    "channel",
+    "version",
+    "build_id",
+    "release_seq",
+    "min_studio",
+    "update_api",
+    "layout_sha256",
+    "bootloader_sha256",
+    "image_size",
+    "image_sha256",
+    "settings_read_min",
+    "settings_read_max",
+    "key_id",
+    "notes"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "product": {
+      "const": "US6:MYLO"
+    },
+    "board_id": {
+      "const": "lilygo-t-camera-plus-s3-v1.2"
+    },
+    "chip": {
+      "const": "ESP32-S3"
+    },
+    "channel": {
+      "const": "mylo"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,3})(\\.(0|[1-9][0-9]{0,3})){2}$"
+    },
+    "build_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{24}$"
+    },
+    "release_seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "min_studio": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,3})(\\.(0|[1-9][0-9]{0,3})){2}$"
+    },
+    "update_api": {
+      "const": 1
+    },
+    "layout_sha256": {
+      "const": "bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce"
+    },
+    "bootloader_sha256": {
+      "const": "1051ac3e564bb9368a635af94a219d01c6263dc7a89a5e132bd01fef925026a2"
+    },
+    "image_size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 6553600
+    },
+    "image_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "settings_read_min": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "settings_read_max": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "key_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9_-]{1,32}$"
+    },
+    "notes": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069\\ud800-\\udfff]+$"
+    }
+  }
+}

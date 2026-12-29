@@ -5,5 +5,5 @@ if exist "build\desktop\US6-MYLO.exe" (
     start "" "build\desktop\US6-MYLO.exe" %*
     exit /b
 )
-python desktop\app.py %*
+python desktop\app.py --demo %*
 if errorlevel 1 pause

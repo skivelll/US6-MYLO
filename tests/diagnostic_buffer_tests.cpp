@@ -25,9 +25,9 @@ struct Sink {
 int main() {
     test("diagnostics_offline_is_bounded_and_drops_whole_chunks",[]{
         DiagnosticBuffer queue;Sink sink;sink.space=0;
-        CHECK(put(queue,std::string(4000,'a'))==4000);
+        CHECK(put(queue,std::string(DiagnosticBuffer::capacity-96,'a'))==DiagnosticBuffer::capacity-96);
         for(int i=0;i<100;++i)CHECK(put(queue,std::string(200,'b'))==0);
-        CHECK(queue.size()==4000);CHECK(queue.dropped()==20000);
+        CHECK(queue.size()==DiagnosticBuffer::capacity-96);CHECK(queue.dropped()==20000);
         CHECK(pump_diagnostics(queue,sink)==0);CHECK(sink.calls==0);
         sink.space=-1;CHECK(pump_diagnostics(queue,sink)==0);CHECK(sink.calls==0);
     });
@@ -55,17 +55,17 @@ int main() {
     });
     test("diagnostics_reconnect_drains_accepted_data_without_replaying_dropped_records",[]{
         DiagnosticBuffer queue;Sink sink;sink.space=0;
-        const std::string expected(4096,'k');CHECK(put(queue,expected)==4096);
+        const std::string expected(DiagnosticBuffer::capacity,'k');CHECK(put(queue,expected)==DiagnosticBuffer::capacity);
         CHECK(put(queue,"DROPPED")==0);CHECK(pump_diagnostics(queue,sink)==0);
         sink.space=23;while(queue.size())CHECK(pump_diagnostics(queue,sink)>0);
         CHECK(sink.received==expected);CHECK(queue.dropped()==7);
     });
     test("diagnostics_invalid_inputs_and_oversized_chunks_do_not_corrupt_queue",[]{
         DiagnosticBuffer queue;CHECK(queue.append(nullptr,0)==0);CHECK(queue.append(nullptr,7)==0);
-        CHECK(put(queue,std::string(4097,'q'))==0);CHECK(put(queue,"ok")==2);
+        CHECK(put(queue,std::string(DiagnosticBuffer::capacity+1,'q'))==0);CHECK(put(queue,"ok")==2);
         std::uint8_t bytes[4]{};CHECK(queue.peek(nullptr,4)==0);CHECK(queue.peek(bytes,4)==2);
         CHECK(bytes[0]=='o'&&bytes[1]=='k');queue.consume(100);CHECK(queue.size()==0);
-        CHECK(queue.dropped()==4104);
+        CHECK(queue.dropped()==DiagnosticBuffer::capacity+8);
     });
     test("diagnostics_producer_during_sink_write_cannot_overwrite_unconsumed_data",[]{
         DiagnosticBuffer queue;Sink sink;put(queue,"early");sink.producer_during_write=&queue;

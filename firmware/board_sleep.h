@@ -1,9 +1,13 @@
 #pragma once
+#include "mylo/power_snapshot.hpp"
 #include <cstdint>
+#include <cstddef>
 namespace mylo::board {
-enum class SleepAbort:std::uint32_t {None,CameraDeinit,PinHold};
+enum class SleepAbort:std::uint32_t {None,CameraDeinit,PinHold,WakeButtonHeld,PowerChanged};
+struct SleepDiagnostics { bool valid=false; std::uint32_t probes=0,no_usb_sleep=0,usb=0,errors=0,last_exit=0; };
 struct SleepWake {
-    bool boot_wakeup=false,timer_wakeup=false,clock_valid=false,date_needs_setting=false;
+    bool boot_wakeup=false,foto_wakeup=false,button_wakeup=false;
+    bool timer_wakeup=false,clock_valid=false,date_needs_setting=false;
     std::uint32_t sequence=0,reset_reason=0,wakeup_cause=0;
     SleepAbort abort_reason=SleepAbort::None;
 };
@@ -15,12 +19,23 @@ struct SleepWake {
 bool sleep_probe_usb();
 // First hardware step in setup: restore safe outputs BEFORE releasing holds.
 SleepWake sleep_restore();
-// No peripheral teardown until this returns true; GPIO0 must be released.
-// Enables BOOT EXT0 and a10s USB probe timer; total standby current unmeasured.
+SleepDiagnostics sleep_diagnostics();
+bool sleep_power_trace_has_timer_sample();
+void sleep_power_trace_finish(std::uint32_t boot,const powertrace::Snapshot& passive,const powertrace::Snapshot& initialized);
+void sleep_power_trace_log();
+#if MYLO_SLEEP_R9_TRACE
+void sleep_trace_after_power(bool dark);
+void sleep_trace_display(const char* reason,bool touch);
+void sleep_trace_print();
+#if MYLO_DIAGNOSTICS && MYLO_SLEEP_R9_WIFI_EXPORT
+std::size_t sleep_trace_text(char* out,std::size_t capacity);
+#endif
+#endif
+// No peripheral teardown until this returns true; BOOT and FOTO must be released.
+// Enables both EXT1 active-low buttons and the unchanged 10s USB probe timer.
 bool sleep_arm_boot();
 void sleep_cancel_boot();
-// Caller has quiesced peripherals. True never returns (deep sleep); false
-// means pin holding failed, and caller must restore or restart the app.
-bool sleep_enter(bool clock_valid,bool date_needs_setting);
+// Returns an abort reason only if sleep cannot enter; caller restores/restarts.
+SleepAbort sleep_enter(bool clock_valid,bool date_needs_setting);
 void sleep_note_abort(SleepAbort reason);
 }

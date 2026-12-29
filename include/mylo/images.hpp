@@ -34,6 +34,8 @@ bool valid_date(CivilDate date);
 // Rotate RGB565 pixels 90 degrees clockwise without modifying the source.
 ImageResult rotate_clockwise(const Image& source);
 ImageResult rotate_counterclockwise(const Image& source);
+// Host TIFF parser. Zero means missing or invalid, 1 is explicitly upright.
+unsigned exif_orientation(const std::vector<std::uint8_t>& bytes);
 ImageResult decode_jpeg(const std::vector<std::uint8_t>& bytes, std::size_t max_pixels = 16000000);
 JpegResult encode_jpeg(const Image& image, int quality = 90, bool upright = false);
 ImageResult apply_effects(const Image& source, const Effects& effects, int max_edge = 640);

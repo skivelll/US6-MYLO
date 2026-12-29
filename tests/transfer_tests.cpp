@@ -1,5 +1,6 @@
 #include "mylo/transfer.hpp"
 #include "test.hpp"
+#include "mylo/album_name.hpp"
 using namespace mylo;
 int main() {
     test("ownership_handoff_requires_all_acknowledgements", [] {
@@ -65,5 +66,19 @@ int main() {
              "MYLO_000001.JPG/../", "MYLO_00000x.JPG", "MYLO_000001_EDIT_0x01.JPG"})
             CHECK(!parse_photo_filename(name));
         CHECK(photo_filename({1000000,0}).empty()); CHECK(photo_filename({0,0}).empty());
+    });
+    test("album_names_accept_legacy_edits_but_reject_residue", [] {
+        for(const auto index:{1,2,3,7,9999}){
+            char name[40];std::snprintf(name,sizeof(name),"MYLO_000036_EDIT_%04d.JPG",index);
+            auto parsed=parse_album_name(name);
+            CHECK(parsed);CHECK(parsed->photo.number==36);CHECK(parsed->photo.edit==index);
+            CHECK(!parsed->original);CHECK(parsed->edit_jpeg);
+        }
+        CHECK(parse_album_name("MYLO_000036_EDIT_0002.JPG.date"));
+        CHECK(parse_album_name("MYLO_000037.JPG.date"));
+        CHECK(parse_album_name("MYLO_000037.M02"));
+        for(const char* name:{"MYLO_000036_EDIT_0000.JPG","MYLO_000036.TXT",
+            "MYLO_000036.JPG.TMP","MYLO_000036_EDIT_0002.JPG.NEW",
+            "MYLO_000036_EDIT_0002.M02"})CHECK(!parse_album_name(name));
     });
 }

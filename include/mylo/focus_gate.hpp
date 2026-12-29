@@ -1,6 +1,9 @@
 #pragma once
 #include <cstdint>
 namespace mylo {
+inline bool focus_firmware_busy(std::uint8_t status) {
+    return status<=0x0fu || (status>=0x80u && status<=0x8fu);
+}
 // A previous FOCUSED status cannot acknowledge a new single-focus command.
 class FocusGate {
 public:

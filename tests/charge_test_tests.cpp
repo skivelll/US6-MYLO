@@ -7,10 +7,10 @@ struct TrialBus:PowerRegisterBus {
     std::array<std::uint8_t,0x15> r{};
     std::vector<std::pair<unsigned,unsigned>> writes;
     bool fail_read=false,unsafe_profile_write=false,enable_verified=false;int fail_write=-1,ignore_write=-1,fail_read_reg=-1;
-    unsigned profile_reads=0;
+    unsigned profile_reads=0,fault_read_count=0,fail_fault_read=0;
     std::vector<std::uint8_t> fault_reads;
     TrialBus() {r[0]=0x48;r[2]=0x1d;r[3]=0x1a;r[4]=0x20;r[5]=0x13;r[6]=0x5e;r[7]=0x9d;r[8]=3;r[0xb]=0xb4;r[0xe]=75;r[0xf]=85;r[0x11]=0x98;r[0x13]=8;r[0x14]=0xc;}
-    bool read(std::uint8_t reg,std::uint8_t& value) override {if(fail_read||fail_read_reg==reg)return false;value=r[reg];if(reg==0x0c&&!fault_reads.empty()){value=fault_reads.front();fault_reads.erase(fault_reads.begin());}if(reg>=4&&reg<=8)profile_reads|=1u<<reg;return true;}
+    bool read(std::uint8_t reg,std::uint8_t& value) override {if(fail_read||fail_read_reg==reg)return false;value=r[reg];if(reg==0x0c){if(++fault_read_count==fail_fault_read)return false;if(!fault_reads.empty()){value=fault_reads.front();fault_reads.erase(fault_reads.begin());}}if(reg>=4&&reg<=8)profile_reads|=1u<<reg;return true;}
     bool write(std::uint8_t reg,std::uint8_t value) override {
         writes.push_back({reg,value});
         if(reg>=4&&reg<=8) {unsafe_profile_write|=(r[3]&0x10)!=0;profile_reads&=~(1u<<reg);}
@@ -179,6 +179,22 @@ int main(){
         TrialBus b;PowerControl c(b);ready(b,c);b.r[7]&=~0x06;b.fault_reads={8,0};
         CHECK(c.start_charge_test(250));CHECK((b.r[7]&0x0e)==0x0c);
         CHECK(c.registers(250).fault_history==8);CHECK(c.registers(250).fault_current==0);
+    });
+    test("charge_trial_preserves_latched_fault_when_final_current_read_fails",[]{
+        for(bool have_history:{false,true}) {
+            TrialBus b;PowerControl c(b);c.begin(0);b.complete();
+            if(have_history)b.fault_reads={0x10,0};
+            c.tick(250);CHECK(c.status(250).adc_valid);CHECK(c.registers(250).faults_valid);
+            b.fault_reads={8};b.fail_fault_read=b.fault_read_count+2;
+            CHECK(!c.start_charge_test(250));CHECK(!c.charge_test_active());
+            CHECK(!(b.r[3]&0x10));CHECK(!b.enable_verified);
+            CHECK(c.status(250).charge_test_result==ChargeTestResult::IoError);
+            const auto snapshot=c.registers(250);
+            CHECK(snapshot.fault_history==(have_history?0x18:8));
+            CHECK(!snapshot.faults_valid);CHECK(!snapshot.valid);
+            CHECK(!snapshot.adc_fresh);CHECK(c.hold_verified());
+            for(const auto& write:b.writes)if(write.first==3)CHECK(!(write.second&0x10));
+        }
     });
     test("charge_trial_waits_out_pre_enable_adc_without_reusing_its_measurements",[]{
         TrialBus b;PowerControl c(b);ready(b,c);c.tick(3000);CHECK(b.r[2]&0x80);

@@ -36,27 +36,29 @@ int main(){
             CHECK(max>0&&max<=4096&&clip.sample(clip.frames,4096)==0);
         }
     });
-    test("date_is_bound_to_photo_even_after_clock_change_restart_and_missing_metadata",[]{
-        Card card;
-        auto backend=create_backend(card.root.string(),"");
-        CHECK(backend->set_datetime("2026-12-01 12:00"));
+    test("date_retired_legacy_metadata_preserved_no_new_sidecar",[]{
+        Card card;auto backend=create_backend(card.root.string(),"");
+        CHECK(!backend->set_datetime("2026-12-01 12:00"));CHECK(!backend->date_time_valid());
+        CHECK(backend->local_clock().empty());
         backend->capture();
-        auto settings=backend->settings();settings.date_stamp=true;
-        auto first=backend->preview(1,settings);CHECK(!first.pixels.empty());
-        CHECK(backend->set_datetime("2026-12-02 12:00"));
-        CHECK(backend->preview(1,settings).pixels==first.pixels);
-        backend.reset();backend=create_backend(card.root.string(),"");
-        CHECK(backend->has_shoot_date(1));
-        CHECK(backend->save_copy(1,settings));
+        const auto orig=card.root/"DCIM/100MYLO/MYLO_000001.JPG";
         const auto datefile=card.root/"DCIM/100MYLO/MYLO_000001.JPG.date";
-        CHECK(fs::file_size(datefile)==10);
-        std::ofstream(datefile)<<"2026-02-29";
-        CHECK(!backend->has_shoot_date(1));
-        CHECK(!backend->save_copy(1,settings));
-        CHECK(!backend->preview(1,settings).pixels.empty());
-        settings.date_stamp=false;CHECK(backend->save_copy(1,settings));
-        CHECK(backend->remove_photo(1));CHECK(!fs::exists(datefile));
-        backend->capture();CHECK(!backend->has_shoot_date(1));
+        auto read=[](const fs::path& path){std::ifstream f(path,std::ios::binary);return std::string(std::istreambuf_iterator<char>(f),{});};
+        const auto bytes=read(orig);CHECK(!bytes.empty());
+        CHECK(!fs::exists(datefile));CHECK(!backend->has_shoot_date(1));
+        std::ofstream(datefile)<<"2026-12-01";
+        CHECK(backend->has_shoot_date(1));
+        auto settings=backend->settings();const auto plain=backend->preview(1,settings);
+        settings.date_stamp=true;
+        CHECK(!plain.pixels.empty()&&backend->preview(1,settings).pixels==plain.pixels);
+        CHECK(backend->save_settings(settings)&&!backend->settings().date_stamp);
+        CHECK(backend->save_copy(1,settings));CHECK(read(orig)==bytes&&read(datefile)=="2026-12-01");
+        backend.reset();backend=create_backend(card.root.string(),"");
+        CHECK(backend->has_shoot_date(1));CHECK(!backend->settings().date_stamp);
+        backend->capture();CHECK(backend->photos(1000000,3).size()==2);
+        CHECK(fs::exists(card.root/"DCIM/100MYLO/MYLO_000002.JPG"));
+        CHECK(!fs::exists(card.root/"DCIM/100MYLO/MYLO_000002.JPG.date"));
+        CHECK(read(datefile)=="2026-12-01"&&read(orig)==bytes);
     });
     test("settings_persist_and_write_failure_does_not_change_active_settings",[]{
         Card card;
@@ -77,29 +79,26 @@ int main(){
         const auto number=photos[0].id;
         auto frame=backend->preview(number,settings);CHECK(frame.width>0);CHECK(!frame.pixels.empty());
         CHECK(backend->save_copy(number,settings));
+        CHECK(backend->has_edit(number));
+        CHECK(!backend->edit_frame(number).pixels.empty());
+        CHECK(!backend->has_edit(number+1));
         std::size_t jpeg_count=0;for(const auto& entry:fs::directory_iterator(card.root/"DCIM/100MYLO"))
             if(entry.path().extension()==".JPG") ++jpeg_count;
         CHECK(jpeg_count==2); // original plus the single current derivative
         CHECK(backend->remove_photo(number));CHECK(backend->photos(1000000,3).empty());
     });
-    test("date_requires_explicit_valid_clock_and_is_not_faked_after_restart",[]{
+    test("legacy_stamp_setting_load_is_inert_no_sidecar_or_copy",[]{
         Card card;
-        {auto backend=create_backend(card.root.string(),"");CHECK(!backend->date_time_valid());
-            auto settings=backend->settings();settings.date_stamp=true;
-            CHECK(!backend->save_settings(settings));
-            CHECK(!backend->set_datetime("2026-02-29 12:00"));
-            CHECK(!backend->set_datetime("2026-12-02 25:00"));
-            CHECK(backend->set_datetime("2026-12-02 12:00"));
-            CHECK(backend->date_time_valid());CHECK(backend->save_settings(settings));
-            backend->capture();CHECK(backend->photos(1000000,3).size()==1);
-        }
-        auto backend=create_backend(card.root.string(),"");CHECK(!backend->date_time_valid());
-        CHECK(!backend->settings().date_stamp);
-        CHECK(backend->status().find("дат")!=std::string::npos);
-        const auto viewfinder=backend->preview(0,backend->settings());
-        CHECK(!viewfinder.pixels.empty());
-        backend->capture();CHECK(backend->photos(1000000,3).size()==2);
-        CHECK(backend->status().find("не создана")==std::string::npos);
+        std::ofstream(card.root/"mylo-settings.txt",std::ios::binary)<<"MYLO_SETTINGS 1\nvolume=23\ndate_stamp=1\n";
+        auto backend=create_backend(card.root.string(),"");
+        CHECK(!backend->date_time_valid());CHECK(!backend->settings().date_stamp);CHECK(backend->settings().volume==23);
+        CHECK(!backend->set_datetime("2026-12-02 12:00"));
+        CHECK(backend->local_clock().empty()&&backend->status().find("дат")==std::string::npos);
+        CHECK(!backend->preview(0,backend->settings()).pixels.empty());
+        backend->capture();CHECK(backend->photos(1000000,3).size()==1);
+        CHECK(!backend->has_edit(1));CHECK(!backend->has_shoot_date(1));
+        CHECK(!fs::exists(card.root/"DCIM/100MYLO/MYLO_000001.JPG.date"));
+        CHECK(backend->status().find("дат")==std::string::npos);
     });
     test("active_web_transfer_blocks_capture_delete_and_edits_then_restores",[]{
         Card card;auto backend=create_backend(card.root.string(),"");backend->capture();

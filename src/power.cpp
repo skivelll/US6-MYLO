@@ -82,8 +82,49 @@ const char* usb_charge_state_text(UsbChargeState state) {
         case UsbChargeState::Paused:return "Заряд приостановлен";
         case UsbChargeState::Fault:return "Ошибка зарядки";
         case UsbChargeState::TimedOut:return "Предел времени заряда";
+        case UsbChargeState::RechargeHold:return "Заряд заблокирован";
     }
     return "Нет данных";
+}
+const char* charge_block_reason_text(ChargeBlockReason reason) {
+    using B=ChargeBlockReason;
+    switch(reason) {
+        case B::None:return "none";
+        case B::HoldUnverified:return "hold_unverified";
+        case B::ControllerFault:return "pmu_fault";
+        case B::FaultLock:return "fault_lock";
+        case B::MissingAdc:return "no_fresh_data";
+        case B::Thermal:return "thermal_regulation";
+        case B::NoUsb:return "no_usb";
+        case B::Prerequisites:return "prerequisite_unverified";
+        case B::Storage:return "storage_uncertain";
+        case B::UnconfirmedCycle:return "unconfirmed_cycle";
+        case B::ProfileUnverified:return "profile_unverified";
+        case B::PackUnverified:return "usb_pack_unverified";
+        case B::CommissioningMissing:return "commissioning_missing";
+        case B::FullHold:return "full_hold";
+        case B::Qualifying:return "qualifying";
+        case B::WorkPause:return "work_pause";
+        case B::Paused:return "paused";
+        case B::Timeout:return "timeout";
+    }
+    return "unknown";
+}
+const char* charge_end_cause_text(ChargeEndCause cause) {
+    switch(cause) {
+        case ChargeEndCause::Completed:return "completed";
+        case ChargeEndCause::UserStop:return "user_stop";
+        case ChargeEndCause::Timeout:return "timeout";
+        case ChargeEndCause::IoError:return "i2c_or_readback";
+        case ChargeEndCause::ConfigChanged:return "config_changed";
+        case ChargeEndCause::UsbLost:return "usb_lost";
+        case ChargeEndCause::ControllerFault:return "controller_fault";
+        case ChargeEndCause::ThermalRegulation:return "thermal_regulation";
+        case ChargeEndCause::VoltageCeiling:return "bat_adc_ceiling";
+        case ChargeEndCause::StaleAdc:return "stale_adc";
+        case ChargeEndCause::AdcTimeout:return "invalid_adc";
+        default:return "unspecified";
+    }
 }
 const char* charge_test_result_text(ChargeTestResult result) {
     switch(result) {

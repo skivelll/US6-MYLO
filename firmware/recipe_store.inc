@@ -18,6 +18,7 @@ static void load(){
     active=newest_bank(a,b,recipe_bank());
 }
 static bool store(unsigned slot,const Recipe& recipe){
+    if(sdboard::readOnlySettings())return false;
     auto next=recipe_bank();
     next.slots[slot]=recipe;++next.generation;
     const auto bytes=encode_bank(next);

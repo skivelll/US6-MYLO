@@ -5,7 +5,7 @@ namespace mylo {
 // A voltage advisory, not state of charge or a cell-protection threshold.
 class BatteryMonitor {
 public:
-    void update(const PowerStatus& status,std::uint32_t now);
+    void update(const PowerStatus& status,std::uint32_t now,std::uint32_t max_gap_ms=3000);
     BatteryWarning warning() const { return warning_; }
     bool estimate_valid() const { return estimate_valid_; }
     std::uint8_t estimated_percent() const { return percentage_; }

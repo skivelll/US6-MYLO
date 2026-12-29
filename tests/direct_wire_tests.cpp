@@ -101,6 +101,16 @@ int main(){
         while(w.busy())CHECK(w.pump(s,6)>0);
         CHECK(s.data==golden);
     });
+    test("MYL1_fifo_body_counter_excludes_header_and_survives_complete_until_reset",[]{
+        Wire w;Sink s;
+        CHECK(w.send(7,"123456789",9,0));
+        CHECK(w.payload_accepted()==0);
+        CHECK(w.pump(s,1,15)==15&&w.payload_accepted()==0);
+        CHECK(w.pump(s,2,1)==1&&w.payload_accepted()==0);
+        CHECK(w.pump(s,3,4)==4&&w.payload_accepted()==4);
+        CHECK(w.pump(s,4,64)==5&&w.payload_accepted()==9&&!w.busy());
+        w.reset();CHECK(w.payload_accepted()==0);
+    });
     test("MYL1_interrupted_header_and_payload_timeouts_wrap_and_reset",[]{
         Wire w;const std::uint32_t start=0xffffff00u;
         CHECK(!w.feed('M',start));

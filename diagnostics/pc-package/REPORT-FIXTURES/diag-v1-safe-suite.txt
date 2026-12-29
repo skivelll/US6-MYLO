@@ -1,0 +1,15 @@
+MYLO PC Diagnostics · diag.v1-host
+schema: mylo.diagnostic.report.v1
+run_id: fixture-safe-suite-00000000000000000000000000000000
+status: failed (safe suite contains a blocked restricted step)
+
+1. discovery.read | passed | 1 ms | host
+   expected: Локальный адаптер доступен.
+   actual: Synthetic host fixture available
+
+2. edit.sandbox | blocked | host
+   expected: Create only a transformed synthetic copy.
+   error: SAFE_SUITE_ONLY — Operation is blocked by diagnostic safety policy
+
+summary: passed=1 failed=0 manual_required=0 skipped=0 cancelled=0 timed_out=0 blocked=1
+manual observations: none

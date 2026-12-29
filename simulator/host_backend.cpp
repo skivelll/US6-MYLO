@@ -106,10 +106,6 @@ public:
             sound_id_=preset.id; settings_.volume=static_cast<std::uint8_t>(preset.volume);
         }
 #endif
-        if(settings_.date_stamp) {
-            settings_.date_stamp=false; // preference cannot make an unset clock valid
-            status_="Задайте дату для штампа";
-        }
     }
     PowerStatus power_status() override {
         PowerStatus status;
@@ -119,7 +115,6 @@ public:
     Settings settings() override { return settings_; }
     bool save_settings(const Settings& value) override {
         const auto candidate=normalize_settings(value);
-        if(candidate.date_stamp&&!date_time_valid()) {status_="Сначала задайте дату";return false;}
         const auto path=root_/"mylo-settings.txt",temporary=root_/"mylo-settings.tmp",backup=root_/"mylo-settings.bak";
         std::ofstream stream(temporary,std::ios::binary|std::ios::trunc);
         stream<<encode_settings(candidate); stream.flush(); stream.close();
@@ -140,7 +135,6 @@ public:
     void capture() override {
         if(transfer_active()) {status_="Сначала завершите передачу";return;}
         controller_.press(); controller_.release();
-        const auto exposure_date=effects(settings_).date;
         std::uint32_t captured=0;
         for(;;) {
             const auto commands=controller_.commands(); if(commands.empty()) break;
@@ -171,11 +165,8 @@ public:
         if(controller_.state()==CaptureState::Error) {
             status_="Ошибка записи, проверьте каталог";controller_.cancel();controller_.commands();return;
         }
-        if(captured&&!persist_date(captured,exposure_date)){
-            status_="Снимок сохранён. Ошибка записи даты";return;
-        }
-        if(captured&&(settings_.filter!=FilterId::Clean||settings_.date_stamp||settings_.shakal)) {
-            const auto copy=gallery_.save_derivative(captured,effects(settings_,captured));
+        if(captured&&(settings_.filter!=FilterId::Clean||settings_.shakal)) {
+            const auto copy=gallery_.save_derivative(captured,effects(settings_));
             status_=copy?"Оригинал и копия сохранены":"Оригинал сохранён; копия не создана";
         }
     }
@@ -194,16 +185,14 @@ public:
         if(!transfer_.camera_access()) return {};
         ImageResult result;
         if(id) {
-            auto edit=effects(settings,id);
-            if(!edit.date)edit.date_stamp=false;
-            result=gallery_.preview(id,edit,240,turns);
+            result=gallery_.preview(id,effects(settings),240,turns);
         }
         else {
             const auto source=decode_jpeg(source_);
             if(!source) return {};
             result=apply_effects(source.image,effects(settings),240);
         }
-        if(!result) {status_=settings.date_stamp&&!date_time_valid()?"Сначала задайте дату":"Не удалось открыть фото";return {};}
+        if(!result) {status_="Не удалось открыть фото";return {};}
         return {std::move(result.image.pixels),result.image.width,result.image.height};
     }
     bool save_copy(std::uint32_t id,const Settings& settings) override {
@@ -212,15 +201,13 @@ public:
     bool save_copy_rotated(std::uint32_t id,const Settings& settings,unsigned turns) override {
         if(transfer_active()) {status_="Передача активна";return false;}
         if(!id)return false;
-        auto edit=effects(settings,id);
-        if(edit.date_stamp&&!edit.date){status_="Дата съёмки неизвестна";return false;}
-        const auto result=gallery_.save_derivative(id,edit,turns);
+        const auto result=gallery_.save_derivative(id,effects(settings),turns);
         status_=result?"Копия сохранена":"Не удалось сохранить копию";return static_cast<bool>(result);
     }
     bool remove_photo(std::uint32_t id) override {
         if(transfer_active()) {status_="Передача активна";return false;}
         const bool result=gallery_.erase(id,true)==GalleryError::None;
-        if(result&&!persist_date(id,{})){status_="Снимок удалён. Ошибка удаления даты";return false;}
+        if(result&&!erase_legacy_sidecar(id)){status_="Снимок удалён. Ошибка очистки метаданных";return false;}
         status_=result?"Снимок удалён":"Не удалось удалить снимок";return result;
     }
     bool pc_demo_=false;
@@ -241,17 +228,17 @@ public:
     bool transfer_active() const override {return pc_demo_||!transfer_.camera_access();}
     std::string transfer_url() const override {return transfer_.external_access()?server_.url():std::string{};}
     std::string status() override {return status_;}
-    bool set_datetime(const std::string& text) override {
-        if(text.size()!=16||text[4]!='-'||text[7]!='-'||text[10]!=' '||text[13]!=':') return bad_date();
-        for(std::size_t i=0;i<text.size();++i) if(i!=4&&i!=7&&i!=10&&i!=13&&(text[i]<'0'||text[i]>'9')) return bad_date();
-        const CivilDate date{std::stoi(text.substr(0,4)),std::stoi(text.substr(5,2)),std::stoi(text.substr(8,2))};
-        const int hour=std::stoi(text.substr(11,2)),minute=std::stoi(text.substr(14,2));
-        if(!valid_date(date)||hour>23||minute>59) return bad_date();
-        std::tm tm{};tm.tm_year=date.year-1900;tm.tm_mon=date.month-1;tm.tm_mday=date.day;tm.tm_hour=hour;tm.tm_min=minute;tm.tm_isdst=-1;
-        const auto value=std::mktime(&tm);if(value==std::time_t{-1}) return bad_date();
-        clock_=value;clock_start_=std::chrono::steady_clock::now();status_="Дата установлена";return true;
+    bool set_datetime(const std::string&) override {return false;}
+    bool date_time_valid() override {return false;}
+    bool has_edit(std::uint32_t id) override {
+        return !transfer_active()&&gallery_.has_edit(id);
     }
-    bool date_time_valid() override {return clock_.has_value();}
+    UiFrame edit_frame(std::uint32_t id) override {
+        if(transfer_active())return {};
+        auto result=gallery_.edit_frame(id);
+        if(!result){status_="Копия недоступна";return {};}
+        return {std::move(result.image.pixels),result.image.width,result.image.height};
+    }
     bool has_shoot_date(std::uint32_t id) override {
         return transfer_.camera_access()&&id&&id<=999999&&read_date(id).has_value();
     }
@@ -261,9 +248,6 @@ private:
     std::vector<std::uint8_t> source_;
     CaptureController controller_; TransferController transfer_; HostGalleryServer server_;
     std::string status_="Симулятор; Space: снимок";
-    std::optional<std::time_t> clock_;
-    std::chrono::steady_clock::time_point clock_start_{};
-    bool bad_date() {status_="Проверьте дату и время";return false;}
     fs::path date_path(std::uint32_t id) const {
         return root_/"DCIM/100MYLO"/(photo_filename({id,0})+".date");
     }
@@ -274,33 +258,15 @@ private:
         if(!fs::is_regular_file(fs::symlink_status(path,ec)))return {};
         return parse_shoot_date(read_text(path));
     }
-    bool persist_date(std::uint32_t id,std::optional<CivilDate> date) {
+    bool erase_legacy_sidecar(std::uint32_t id) {
         const auto path=date_path(id);
         std::error_code ec;
         const auto kind=fs::symlink_status(path,ec);
-        if(kind.type()!=fs::file_type::not_found){
-            if(!fs::is_regular_file(kind)||!fs::remove(path,ec))return false;
-        }
-        if(!date)return true;
-        const auto text=shoot_date_text(date);
-        if(text.empty())return false;
-        std::ofstream file(path,std::ios::binary);
-        file<<text;file.close();
-        return bool(file);
+        if(kind.type()==fs::file_type::not_found)return true;
+        return fs::is_regular_file(kind)&&fs::remove(path,ec);
     }
-    Effects effects(const Settings& settings,std::uint32_t id=0) const {
-        Effects result;result.filter=settings.filter;result.shakal=static_cast<Shakal>(settings.shakal);result.date_stamp=settings.date_stamp;
-        if(id){result.date=read_date(id);return result;}
-        if(clock_) {
-            const auto elapsed=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now()-clock_start_).count();
-            const std::time_t value=*clock_+elapsed; std::tm tm{};
-#ifdef _WIN32
-            localtime_s(&tm,&value);
-#else
-            localtime_r(&value,&tm);
-#endif
-            result.date=CivilDate{tm.tm_year+1900,tm.tm_mon+1,tm.tm_mday};
-        }
+    static Effects effects(const Settings& settings) {
+        Effects result;result.filter=settings.filter;result.shakal=static_cast<Shakal>(settings.shakal);
         return result;
     }
     void drive_transfer() {

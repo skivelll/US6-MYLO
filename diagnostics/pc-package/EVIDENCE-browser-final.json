@@ -1,0 +1,34 @@
+{
+  "date": "2026-12-23",
+  "runner": "OpenCode in-app Chromium browser tools",
+  "server_command": "$env:MYLO_DIAGNOSTIC_BUILD='1'; python -B app.py",
+  "url": "http://127.0.0.1:8765/debugging-pc",
+  "gate_on": {"route_status": 200, "api_status": 200},
+  "gate_off": {"route_status": 404, "method": "DiagnosticHTTPServer.start_for_test with MYLO_DIAGNOSTIC_BUILD=0"},
+  "console": {
+    "page_load_errors": 0,
+    "intentional_negative_http_400": 2,
+    "negative_400s": ["wrong synthetic dataset", "client-selected export path"]
+  },
+  "assertions": [
+    {"name": "gated route loads", "status": "pass"},
+    {"name": "diagnostic build identity visible", "status": "pass"},
+    {"name": "ordinary navigation link absent", "status": "pass"},
+    {"name": "safe run starts", "status": "pass", "result": "202; 12 passed, 2 blocked, 1 manual_required"},
+    {"name": "individual catalog step starts", "status": "pass", "result": "202"},
+    {"name": "stop endpoint returns report", "status": "pass", "result": "200"},
+    {"name": "manual instruction is Russian", "status": "pass"},
+    {"name": "manual skip works", "status": "pass", "result": "200; skipped"},
+    {"name": "JSON export forms", "status": "pass", "result": "200"},
+    {"name": "TXT export forms", "status": "pass", "result": "200"},
+    {"name": "JSON download is available", "status": "pass", "result": "200"},
+    {"name": "TXT download is available", "status": "pass", "result": "200"},
+    {"name": "wrong synthetic capability is blocked", "status": "pass", "result": "400"},
+    {"name": "client-selected export path is blocked", "status": "pass", "result": "400"},
+    {"name": "safe suite sandbox actions stay blocked", "status": "pass", "result": "SAFE_SUITE_ONLY"},
+    {"name": "report contains no arbitrary command", "status": "pass"},
+    {"name": "report contains no secret fields", "status": "pass"}
+  ],
+  "evidence_files": ["EVIDENCE-browser-final.png", "EVIDENCE-browser-final.json"],
+  "scope": "package-local host/browser evidence; no hardware claim"
+}

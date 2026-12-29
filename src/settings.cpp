@@ -11,6 +11,8 @@ bool valid_wifi_password(const std::string& value) {
 }
 }
 Settings normalize_settings(Settings value) {
+    // Retain version-1 field compatibility; date stamps are retired.
+    value.date_stamp=false;
     const int id=int(value.filter);
     if(id<0||id>9||(id>=6&&!recipe_bank().slots[id-6].name[0]))value.filter=FilterId::Clean;
     if (value.brightness < 10 || value.brightness > 100) value.brightness = 80;

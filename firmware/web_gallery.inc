@@ -1,4 +1,10 @@
 // Included after the backend and shared SPI lock in main.cpp.
+#include "photo_delete_http.hpp"
+#if MYLO_DIAGNOSTICS && MYLO_SLEEP_R9_TRACE && MYLO_SLEEP_R9_WIFI_EXPORT
+#include "mylo/sleep_wake_export.hpp"
+#include <memory>
+#include <new>
+#endif
 extern const char html_start[] asm("_binary_web_index_html_start");
 extern const char html_end[] asm("_binary_web_index_html_end");
 extern const char js_start[] asm("_binary_web_app_js_start");
@@ -10,6 +16,22 @@ extern const char splash_start[] asm("_binary_web_splash_js_start");
 extern const char splash_end[] asm("_binary_web_splash_js_end");
 extern const char sounds_start[] asm("_binary_web_sounds_js_start");
 extern const char sounds_end[] asm("_binary_web_sounds_js_end");
+extern const char touch_icon_start[] asm("_binary_web_apple_touch_icon_png_start");
+extern const char touch_icon_end[] asm("_binary_web_apple_touch_icon_png_end");
+#if MYLO_DIAGNOSTICS
+extern const char debugging_mobile_html_start[] asm("_binary_web_debugging_mobile_html_start");
+extern const char debugging_mobile_html_end[] asm("_binary_web_debugging_mobile_html_end");
+extern const char debugging_mobile_js_start[] asm("_binary_web_debugging_mobile_js_start");
+extern const char debugging_mobile_js_end[] asm("_binary_web_debugging_mobile_js_end");
+extern const char debugging_mobile_adapter_start[] asm("_binary_web_debugging_mobile_adapter_js_start");
+extern const char debugging_mobile_adapter_end[] asm("_binary_web_debugging_mobile_adapter_js_end");
+extern const char debugging_mobile_css_start[] asm("_binary_web_debugging_mobile_css_start");
+extern const char debugging_mobile_css_end[] asm("_binary_web_debugging_mobile_css_end");
+extern const char debugging_mobile_fetch_adapter_start[] asm("_binary_web_debugging_mobile_fetch_adapter_js_start");
+extern const char debugging_mobile_fetch_adapter_end[] asm("_binary_web_debugging_mobile_fetch_adapter_js_end");
+extern const char debugging_mobile_bootstrap_start[] asm("_binary_web_debugging_mobile_bootstrap_js_start");
+extern const char debugging_mobile_bootstrap_end[] asm("_binary_web_debugging_mobile_bootstrap_js_end");
+#endif
 static uint32_t web_revision=esp_random();
 static const char* update_recipe(const cJSON* root){
     unsigned slot; Recipe value;
@@ -31,16 +53,16 @@ static const char* update_recipe(const cJSON* root){
 static String settings_json(bool legacy=false) {
     const auto s=backend.settings();
     char data[208];
-    const auto length=snprintf(data,sizeof data,R"({"brightness":%u,"volume":%u,"filter":%u,"shakal":%u,"muted":%s,"date_stamp":%s)",
+    const auto length=snprintf(data,sizeof data,R"({"brightness":%u,"volume":%u,"filter":%u,"shakal":%u,"muted":%s,"date_stamp":false)",
         unsigned(s.brightness),unsigned(s.volume),unsigned(s.filter),unsigned(s.shakal),
-        s.muted?"true":"false",s.date_stamp?"true":"false");
+        s.muted?"true":"false");
     if(legacy){data[length]='}';data[length+1]='\0';}
     else snprintf(data+length,sizeof data-length,R"(,"shutter_sound":%u,"charge_sound":%u})",
         unsigned(s.shutter_sound),unsigned(s.charge_sound));
     return String(data);
 }
 static void web_error(int code,const char* why){
-    server.send(code,"application/json",String("{\"error\":\"")+why+"\"}");
+    server.send(code,"application/json; charset=utf-8",String("{\"error\":\"")+why+"\"}");
 }
 static bool parse_pc_settings(const cJSON* root,Settings& next){
     if(!cJSON_IsObject(root))return false;
@@ -63,27 +85,20 @@ static bool parse_pc_settings(const cJSON* root,Settings& next){
     if(!legacy){next.shutter_sound=shutter_sound;next.charge_sound=charge_sound;}
     next.filter=static_cast<FilterId>(filter);next.shakal=shakal;
     next.brightness=brightness;next.volume=volume;
-    next.muted=cJSON_IsTrue(mute);next.date_stamp=cJSON_IsTrue(date);
+    next.muted=cJSON_IsTrue(mute);next.date_stamp=false; // legacy input accepted but never enables date stamps
     return true;
 }
 static bool update_web_settings(const cJSON* root){
     Settings next;
     if(!parse_pc_settings(root,next))return false;
-    if(next.date_stamp&&!clock_set){web_error(409,"Сначала задайте дату на камере");return true;}
     if(!backend.save_settings(next))web_error(503,"Ошибка сохранения настроек");
     else {++web_revision;server.send(200,"application/json",settings_json());}
     return true;
 }
-static bool sync_wall_clock(const cJSON* root){
-    auto* stamp=cJSON_GetObjectItemCaseSensitive(root,"unix");
-    if(!cJSON_IsNumber(stamp)||stamp->valuedouble!=stamp->valueint||
-       stamp->valueint<1577836800||stamp->valueint>=2145916800)return false;
-    timeval tv{stamp->valueint,0};
-    if(settimeofday(&tv,nullptr)!=0)return false;
-    clock_set=true;date_needs_setting=false;return true;
-}
 static void gallery_state(){
     // Stream a bounded chunk at a time instead of storing an entire card in RAM.
+    sdboard::Lease readLease;
+    if(sd_ok&&!readLease.acquire(sdboard::service,sdboard::Scene::Wifi)){web_error(503,"SD занята");return;}
     BusLock lock;
     File dir;
     if(sd_ok){
@@ -92,9 +107,8 @@ static void gallery_state(){
     }
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server.send(200,"application/json","");
-    String chunk=R"({"version":1,"mode":"wifi","free":null,"clock_valid":)";
-    chunk+=clock_set?"true":"false";
-    chunk+=",\"can_set_clock\":true,\"revision\":"+String(web_revision);
+    String chunk=R"({"version":1,"mode":"wifi","mobile_put_v2":1,"free":null,"clock_valid":false,"can_set_clock":false,"revision":)";
+    chunk+=String(web_revision);
     chunk+=",\"recipes\":"+recipes::json();
     chunk+=",\"sd\":";chunk+=sd_ok?"true":"false";
     chunk+=",\"settings\":"+settings_json()+",\"photos\":[";
@@ -113,19 +127,85 @@ static void gallery_state(){
         chunk+="{\"name\":\""+name+"\",\"size\":"+String(size)+",\"date\":";
         if(date.empty())chunk+="null";
         else {chunk+='\"';chunk+=date.c_str();chunk+='\"';}
+        if(gallery_sensor_raw(*ref))chunk+=",\"sensor_raw\":true";
         chunk+='}';
         if(chunk.length()>1024){server.sendContent(chunk);chunk="";delay(1);}
     }
     chunk+="]}";server.sendContent(chunk);server.sendContent("");
 }
-static void serve_gallery(){
+static bool allow_gallery_request(){
     server.sendHeader("Cache-Control","no-store");
     server.sendHeader("Referrer-Policy","no-referrer");
     server.sendHeader("Content-Security-Policy","default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
-    if(transfer_mode!=Transfer::Wifi||web_prefix.isEmpty()||!server.uri().startsWith(web_prefix)){
-        web_error(404,"Сеанс недоступен");return;
+    if(transfer_mode!=Transfer::Wifi||WiFi.getMode()!=WIFI_AP||
+       !(server.client().localIP()==gallery_ap_ip)){
+        web_error(404,"Сеанс недоступен");return false;
     }
-    auto path=server.uri().substring(web_prefix.length());
+    // Use collected headers: this WebServer version keeps stale hostHeader() values.
+    const auto host=server.header("Host"), expected=gallery_ap_ip.toString();
+    if(host!=expected&&host!=expected+":80"){
+        web_error(421,"Unexpected Host");return false;
+    }
+    if(server.method()!=HTTP_GET){
+        const auto origin=server.header("Origin"), site=server.header("Sec-Fetch-Site");
+        const auto expected_origin=String("http://")+expected;
+        if((!origin.isEmpty()&&origin!=expected_origin&&origin!=expected_origin+":80")||
+           (!site.isEmpty()&&site!="same-origin")){
+            web_error(403,"Cross-origin request rejected");return false;
+        }
+    }
+    return true;
+}
+static void serve_gallery(){
+    if(!allow_gallery_request())return;
+    const auto uri=server.uri();
+    if(!uri.startsWith("/")){web_error(404,"Not found");return;}
+    const auto path=uri.substring(1);
+#if MYLO_DIAGNOSTICS && MYLO_SLEEP_R9_TRACE && MYLO_SLEEP_R9_WIFI_EXPORT
+    if(path=="debugging-sleep-r9.txt"){
+        // allow_gallery_request above must pass first; never start AP/session here.
+        const auto origin=server.header("Origin"),site=server.header("Sec-Fetch-Site");
+        const auto expected=String("http://")+gallery_ap_ip.toString(),expected_port=expected+":80";
+        const int code=mylo::wake_export::request_status(server.method()==HTTP_GET,server.args(),
+            origin.c_str(),site.c_str(),expected.c_str(),expected_port.c_str());
+        if(code!=200){web_error(code,"R9 request denied");return;}
+        std::unique_ptr<char[]> body(new(std::nothrow) char[mylo::wake_export::capacity]);
+        if(!body){web_error(503,"R9 memory unavailable");return;}
+        const auto n=board::sleep_trace_text(body.get(),mylo::wake_export::capacity);
+        if(!n){web_error(503,"R9 response overflow");return;}
+        server.sendHeader("X-Content-Type-Options","nosniff");
+        server.setContentLength(n);
+        server.send(200,"text/plain; charset=utf-8","");
+        server.sendContent(body.get(),n);
+        return;
+    }
+#endif
+#if MYLO_DIAGNOSTICS
+    if(path=="debugging-mobile"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"text/html; charset=utf-8",debugging_mobile_html_start,debugging_mobile_html_end-debugging_mobile_html_start);return;
+    }
+    if(path=="debugging-mobile.js"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"application/javascript",debugging_mobile_js_start,debugging_mobile_js_end-debugging_mobile_js_start);return;
+    }
+    if(path=="debugging-mobile-adapter.js"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"application/javascript",debugging_mobile_adapter_start,debugging_mobile_adapter_end-debugging_mobile_adapter_start);return;
+    }
+    if(path=="debugging-mobile-fetch-adapter.js"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"application/javascript",debugging_mobile_fetch_adapter_start,debugging_mobile_fetch_adapter_end-debugging_mobile_fetch_adapter_start);return;
+    }
+    if(path=="debugging-mobile-bootstrap.js"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"application/javascript",debugging_mobile_bootstrap_start,debugging_mobile_bootstrap_end-debugging_mobile_bootstrap_start);return;
+    }
+    if(path=="debugging-mobile.css"){
+        if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
+        server.send_P(200,"text/css",debugging_mobile_css_start,debugging_mobile_css_end-debugging_mobile_css_start);return;
+    }
+#endif
     if(path=="api/recipe"&&server.method()==HTTP_PUT){
         if(server.header("If-Match")!=String("\"")+String(web_revision)+"\""){
             web_error(409,"Обновите список фильтров");return;
@@ -142,13 +222,7 @@ static void serve_gallery(){
         return;
     }
     if(path=="api/clock"&&server.method()==HTTP_PUT){
-        String body=server.arg("plain");
-        if(body.length()>64||!recipes::bounded(body.c_str(),body.length())){web_error(400,"Дата");return;}
-        auto* root=cJSON_ParseWithOpts(body.c_str(),nullptr,true);
-        const bool ok=sync_wall_clock(root);cJSON_Delete(root);
-        if(!ok)web_error(400,"Дата");
-        else server.send(200,"application/json",R"({"clock_valid":true})");
-        return;
+        web_error(405,"CLOCK_UNAVAILABLE");return;
     }
     if(path=="api/settings"&&server.method()==HTTP_PUT){
         if(server.header("If-Match")!=String("\"")+String(web_revision)+"\""){
@@ -162,36 +236,22 @@ static void serve_gallery(){
         cJSON_Delete(root);return;
     }
     if(path.startsWith("api/edit/")&&server.method()==HTTP_PUT){
-        if(!server.hasArg("plain")){web_error(400,"JPEG не передан");return;}
-        String id=path.substring(9);if(id.length()!=11||!id.startsWith("MYLO_")){web_error(400,"Снимок недоступен");return;}
-        uint32_t number=0;for(int i=5;i<11;++i){if(id[i]<'0'||id[i]>'9'){web_error(400,"Снимок недоступен");return;}number=number*10+id[i]-'0';}
-        if(!number||!sd_ok||transfer_mode!=Transfer::Wifi){web_error(409,"Снимок недоступен");return;}
-        String original=photo_path(number),base=original;base.remove(base.length()-4);
-        String dest=base+"_EDIT_0001.JPG",temporary=dest+".TMP",staged=base+"_EDIT_0000.JPG",backup=base+"_EDIT_9999.JPG";
-         const String encoded=server.arg("plain");
-         constexpr size_t max_jpeg=16*1024*1024;
-         if(encoded.length()>4*((max_jpeg+2)/3)){web_error(413,"Слишком большой JPEG");return;}
-         const auto* text=reinterpret_cast<const uint8_t*>(encoded.c_str());
-         size_t length=0;
-         if(mbedtls_base64_decode(nullptr,0,&length,text,encoded.length())!=MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL||length<4||length>max_jpeg){web_error(400,"JPEG недействителен");return;}
-         std::unique_ptr<uint8_t,decltype(&free)> payload(static_cast<uint8_t*>(ps_malloc(length)),free);
-         if(!payload){web_error(503,"Недостаточно памяти");return;}
-         if(mbedtls_base64_decode(payload.get(),length,&length,text,encoded.length())!=0||
-             payload.get()[0]!=0xff||payload.get()[1]!=0xd8||payload.get()[length-2]!=0xff||payload.get()[length-1]!=0xd9){web_error(400,"JPEG недействителен");return;}
-        BusLock lock;if(!card.exists(original)||card.exists(temporary)||card.exists(staged)||card.exists(backup)){web_error(409,"Не удалось заменить обработанное фото");return;}
-        File output=card.open(temporary,FILE_WRITE);if(!output){web_error(503,"Ошибка записи");return;}
-         bool ok=output.write(payload.get(),length)==length;output.flush();output.close();
-        if(!ok||!card.rename(temporary.c_str(),staged.c_str())){card.remove(temporary.c_str());web_error(503,"Ошибка записи");return;}
-        const bool had_current=card.exists(dest);
-        if(had_current&&!card.rename(dest.c_str(),backup.c_str())){card.remove(staged.c_str());web_error(503,"Ошибка замены");return;}
-        if(!card.rename(staged.c_str(),dest.c_str())){if(had_current)card.rename(backup.c_str(),dest.c_str());card.remove(staged.c_str());web_error(503,"Ошибка замены");return;}
-        String expected=dest.substring(dest.lastIndexOf('/')+1);File dir=card.open("/DCIM/100MYLO");
-        if(dir&&dir.isDirectory())for(File file=dir.openNextFile();file;file=dir.openNextFile()){
-            String old=file.name();old=old.substring(old.lastIndexOf('/')+1);auto ref=parse_photo_filename(old.c_str());
-            if(ref&&ref->number==number&&ref->edit&&old!=expected){file.close();card.remove((String("/DCIM/100MYLO/")+old).c_str());}
-        }
-        if(had_current)card.remove(backup.c_str());
-        server.send(204);return;
+        web_error(409,"UPGRADE_REQUIRED");return;
+    }
+    if(path.startsWith("api/v1/photos/")){
+        // Same dispatcher/board Runtime as direct CDC; disabled until an
+        // independently qualified board backend admits the mount.
+        const String origin=server.header("Origin"), expected=String("http://")+gallery_ap_ip.toString();
+        const auto body=server.arg("plain"), action=path.substring(14), session=server.header("X-MYLO-Session");
+        sdboard::refreshBoundary(WiFi.getMode()==WIFI_AP&&WiFi.softAPIP()==gallery_ap_ip);
+        const auto result=sdboard::service.dispatcher.http({{action.c_str(),action.length()},
+            {body.c_str(),body.length()},{session.c_str(),session.length()},
+            server.method()==HTTP_POST,origin==expected||origin==expected+":80",
+            server.header("Content-Type")=="application/json"});
+        server.send(result.status,"application/json; charset=utf-8",result.json.c_str());return;
+    }
+    if(path=="api/photo_caps"&&server.method()==HTTP_GET){
+        server.send(200,"application/json",R"({"photo_mutations":0})");return;
     }
     if(server.method()!=HTTP_GET){web_error(405,"Недоступная операция");return;}
     if(path=="")server.send_P(200,"text/html; charset=utf-8",html_start,html_end-html_start);
@@ -199,10 +259,13 @@ static void serve_gallery(){
     else if(path=="sounds.js")server.send_P(200,"application/javascript",sounds_start,sounds_end-sounds_start);
     else if(path=="app.js")server.send_P(200,"application/javascript",js_start,js_end-js_start);
     else if(path=="style.css")server.send_P(200,"text/css",css_start,css_end-css_start);
+    else if(path=="apple-touch-icon.png")server.send_P(200,"image/png",touch_icon_start,touch_icon_end-touch_icon_start);
     else if(path=="api/state")gallery_state();
     else if(path.startsWith("api/photo/")||path.startsWith("api/thumb/")){
         String name=path.substring(10);
         if(!sd_ok||!parse_photo_filename(name.c_str())){web_error(404,"Снимок недоступен");return;}
+        sdboard::Lease readLease(sdboard::service,sdboard::Scene::Wifi);
+        if(!readLease){web_error(503,"SD занята");return;}
         BusLock lock;File file=card.open("/DCIM/100MYLO/"+name);
         if(!file||file.isDirectory()){web_error(404,"Нет файла");return;}
         if(path.startsWith("api/thumb/") && file.size() && file.size()<=2*1024*1024){

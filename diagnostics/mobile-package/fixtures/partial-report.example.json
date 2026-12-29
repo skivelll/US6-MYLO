@@ -1,0 +1,19 @@
+{
+  "schema": "mylo.diagnostic.report.v1",
+  "build": { "name": "MYLO mobile diagnostics", "version": "diag.v1-mobile-host", "diagnostic": true },
+  "run_id": "mobile-example",
+  "started_at": "2026-12-23T00:00:00.000Z",
+  "finished_at": "2026-12-23T00:00:01.000Z",
+  "status": "blocked",
+  "steps": [
+    {
+      "id": "api.available", "title": "Доступность API", "description": "Выполняем безопасный запрос состояния.", "category": "api", "evidence": "browser", "expected": "API отвечает без изменения данных.", "actual": "Проверка завершена.", "status": "passed", "started_at": "2026-12-23T00:00:00.100Z", "finished_at": "2026-12-23T00:00:00.101Z", "duration_ms": 1, "error_code": null, "error_message": null, "manual_instruction": null, "manual_confirmation": null, "retryable": true, "destructive": false, "requires_hardware": false, "evidence_data": { "state": "idle" }, "attempts": [], "read_only": true, "idempotent": true
+    },
+    {
+      "id": "ios.download.manual", "title": "Скачивание в iOS", "description": "Владелец проверяет системное скачивание и сохранение.", "category": "manual", "evidence": "hardware", "expected": "Результат iOS отмечен вручную.", "actual": "Ожидается явное подтверждение владельца.", "status": "blocked", "started_at": "2026-12-23T00:00:00.200Z", "finished_at": "2026-12-23T00:00:01.000Z", "duration_ms": null, "error_code": "HARDWARE_EVIDENCE_REQUIRED", "error_message": null, "manual_instruction": "Владелец проверяет системное скачивание и сохранение.", "manual_confirmation": true, "retryable": false, "destructive": false, "requires_hardware": true, "evidence_data": {}, "attempts": [], "read_only": true, "idempotent": true
+    }
+  ],
+  "manual_observations": ["Владелец подтвердил выполнение инструкции; hardware evidence остаётся заблокированным в browser runner."],
+  "errors": [],
+  "summary": { "passed": 1, "failed": 0, "manual_required": 0, "skipped": 0, "cancelled": 0, "timed_out": 0, "blocked": 1 }
+}

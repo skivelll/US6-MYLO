@@ -1,0 +1,18 @@
+id,title,category,evidence,mode,expected,status_in_safe_suite,hardware_boundary
+discovery.read,Обнаружение,api,host,read_only,Локальный synthetic adapter доступен,passed,Не подтверждает камеру
+catalog.read,Каталог,api,host,read_only,Каталог получен без изменения данных,passed,Не подтверждает SD или камеру
+thumbnails.read,Миниатюры,api,host,read_only,Миниатюра synthetic fixture читается,passed,Не подтверждает устройство
+originals.read,Оригиналы,api,host,read_only,Synthetic original читается без записи,passed,Не подтверждает real original
+integrity.check,Целостность,api,host,read_only,SHA-256 fixture совпадает,passed,Не подтверждает физический носитель
+transfer.speed,Скорость чтения,api,host,read_only,Локальное измерение с ограниченной областью,passed,Не является скоростью камеры
+local_import.verify,Локальный импорт,api,host,read_only,Local fixture metadata согласована,passed,Не проверяет product library
+edit.sandbox,Редактирование копии,api,host,restricted,Создаётся только synthetic copy,blocked,Только после exact synthetic confirmation
+export.sandbox,Экспорт копии,api,host,restricted,Экспортируется только synthetic fixture,blocked,Только после exact synthetic confirmation
+reopen.verify,Повторное открытие,api,host,read_only,Synthetic records открываются повторно,passed,Не подтверждает camera reopen
+original.immutable,Неизменность оригинала,api,host,read_only,SHA оригиналов не меняется,passed,Только package fixture
+resync.verify,Повторная синхронизация,api,host,read_only,Catalog повторно читается стабильно,passed,Без network/device transport
+conflict.detect,Конфликт версий,api,host,read_only,Synthetic version conflict обнаружен,passed,Не проверяет product conflict
+disconnect.synthetic,Имитированный обрыв,api,host,read_only,Bounded synthetic reconnect записан,passed,Не проверяет physical disconnect
+filters.manual,Фильтры,manual,host,manual,Оператор проверяет host UI,manual_required,Не закрывает hardware requirement
+splash.manual,Заставка,manual,host,manual,Оператор проверяет host splash, pending,Не закрывает hardware requirement
+sounds.manual,Звуки,manual,host,manual,Оператор проверяет host sound tool, pending,Не закрывает speaker/device behavior

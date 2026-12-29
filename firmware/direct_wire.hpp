@@ -11,7 +11,7 @@ class Wire {
     static constexpr std::size_t header_size=16;
     inline static constexpr std::uint8_t magic[4]={'M','Y','L','1'};
     std::uint8_t header_[header_size]{};
-    char request_[1025]{};
+    char request_[4353]{}; // bounded extension; default gate still 1024
     std::size_t rx_=0, size_=0, tx_=0, sent_=0;
     std::uint32_t sequence_=0, errors_=0, started_=0, progress_=0;
     const std::uint8_t* data_=nullptr;
@@ -26,7 +26,7 @@ class Wire {
     void fail() {++errors_;reset();}
 
 public:
-    static constexpr std::size_t max_request=1024, max_response=32768;
+    static constexpr std::size_t max_request=1024,max_extended_request=4352,max_response=32768;
     static std::uint32_t crc32(const void* bytes,std::size_t n) {
         // Reflected IEEE CRC-32, as in zlib.crc32. A nibble table keeps
         // the memory footprint small and is shared with the host tests.
@@ -51,6 +51,8 @@ public:
         data_=nullptr;
         request_[0]=0;
     }
+    // FIFO-accepted body bytes only; this is not an acknowledgement from the host.
+    std::size_t payload_accepted() const {return sent_>header_size?sent_-header_size:0;}
     bool receiving() const {return rx_!=0;}
     bool busy() const {return data_!=nullptr;}
     std::uint32_t errors() const {return errors_;}
@@ -67,8 +69,9 @@ public:
 
     // Stop feeding when true and handle this request before the next frame.
     // The reader must not forward unrecognized bytes to a diagnostic parser.
-    bool feed(std::uint8_t byte,std::uint32_t now) {
+    bool feed(std::uint8_t byte,std::uint32_t now,bool extended=false) {
         if(busy())return false;
+        if(receiving()&&size_>max_request&&!extended){fail();return false;}
         if(rx_<sizeof magic && byte!=magic[rx_]){
             rx_=0;
             if(byte!=magic[0])return false;
@@ -79,7 +82,7 @@ public:
             header_[rx_++]=byte;
             if(rx_==header_size){
                 size_=get(header_+8);
-                if(!size_||size_>max_request)fail();
+                if(!size_||size_>(extended?max_extended_request:max_request))fail();
             }
             return false;
         }
