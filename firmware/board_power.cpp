@@ -35,9 +35,11 @@ public:
         const bool fixed_trial=(reg==0x04&&value==0x02)||(reg==0x05&&value==0)||
             (reg==0x06&&(value&0xfc)==0x40)||(reg==0x08&&value==0);
         if(!control_reg&&!fixed_trial)return false;
-        // This product candidate is not hardware-qualified. Even an
-        // accidental charge path cannot emit CHG=1. No POR protection.
+#if MYLO_USB_CHARGE_128
+        if(reg==0x03&&(value&0x10)&&(value&0x60))return false;
+#else
         if(reg==0x03&&(value&0x10))return false;
+#endif
         Wire.beginTransmission(SY6970_ADDRESS);Wire.write(reg);Wire.write(value);
         const bool ok=Wire.endTransmission()==0;
         Diagnostics.printf("POWER_WRITE reg=%02x value=%02x ack=%d uptime_ms=%lu\n",reg,value,ok,(unsigned long)millis());
@@ -49,7 +51,12 @@ private:
 public:
     void observe_init(powertrace::PassiveRead* observation) {observation_=observation;}
 } wire_bus;
+#if MYLO_USB_CHARGE_128
+static_assert(PowerControl::charge_test_current_ma==128&&PowerControl::charge_test_target_mv==4096);
+PowerControl control(wire_bus,PowerControl::Mode::Normal);
+#else
 PowerControl control(wire_bus,PowerControl::Mode::InhibitedDiagnostic);
+#endif
 std::uint32_t init_start_ms=0,init_end_ms=0;
 bool init_verified=false;
 class NvsRechargeStore final:public RechargeStore {
@@ -81,7 +88,11 @@ public:
 };
 const V12RechargeEvidence v12_evidence;
 RechargeHold recharge_hold(recharge_store); // deliberately uncalibrated
+#if MYLO_USB_CHARGE_128
+UsbCharging usb_charging(control);
+#else
 UsbCharging usb_charging(control,&recharge_hold,&v12_evidence);
+#endif
 BatteryMonitor battery_monitor;
 // Polling the UI must never advance a voltage debounce on cached data.
 void observe_battery(const PowerStatus& s) {
@@ -315,7 +326,7 @@ void power_tick() {
 PowerStatus power_status() {
     const auto now=millis();auto status=usb_charging.status(now);
 #if defined(MYLO_DIAGNOSTICS) && MYLO_DIAGNOSTICS
-    status.diagnostic_observer=true;
+    status.diagnostic_observer=control.inhibit_only();
 #endif
     observe_battery(status);status.battery_warning=battery_monitor.warning();
     status.battery_percent_valid=battery_monitor.estimate_valid();
@@ -378,7 +389,7 @@ void power_log_status() {
     Diagnostics.printf("POWER_START_US app=%u wire=%u checked=%u result=%u released=%u handoff=%u arduino=%u test_start=%u test_end=%u nvs_duration=%u ready=%u setup=%u normal=%u\n",
         startup.app,startup.wire,startup.verified,startup.result,startup.released,startup.handoff,
         startup.arduino,startup.test_start,startup.test_end,startup.nvs,startup.ready,startup.setup,startup.normal);
-    Diagnostics.printf("POWER_INIT mode=inhibit_only begin_ms=%lu end_ms=%lu initial_ok=%d current_ok=%d pre_mcu=unknown\n",
+    Diagnostics.printf("POWER_INIT mode=%s begin_ms=%lu end_ms=%lu initial_ok=%d current_ok=%d pre_mcu=unknown\n",control.inhibit_only()?"inhibit_only":"usb_128",
         (unsigned long)init_start_ms,(unsigned long)init_end_ms,init_verified,control.hold_verified());
     Diagnostics.printf("POWER_RUNTIME boot_id=%08lx uptime_ms=%lu reset_reason=%u\n",static_cast<unsigned long>(boot_id),static_cast<unsigned long>(now),unsigned(esp_reset_reason()));
     Diagnostics.printf("USB_CHARGE state=%u enabled=%d active=%d diagnostic=%d verified=%d software_timeout_only=1\n",unsigned(status.usb_charge_state),status.automatic_charge_enabled,status.charging_active,status.charge_test_active,control.verified_control());
@@ -386,7 +397,7 @@ void power_log_status() {
     const char* warning=status.battery_warning==BatteryWarning::Low?"low":
         status.battery_warning==BatteryWarning::None?"none":"unknown";
     Diagnostics.printf("POWER_BATTERY_ADVISORY state=%s low_mV=3500 low_delay_ms=10000 recovery_mV=3650 recovery_delay_ms=5000 provisional=1\n",warning);
-    Diagnostics.printf("POWER_BATTERY_ESTIMATE valid=%d percent=%u method=generic_ocv candidate_delay_ms=10000 provisional=1\n",status.battery_percent_valid,unsigned(status.battery_percent));
+    Diagnostics.printf("POWER_BATTERY_ESTIMATE valid=%d percent=%u method=lilygo_linear candidate_delay_ms=10000 provisional=1\n",status.battery_percent_valid,unsigned(status.battery_percent));
     Diagnostics.printf("POWER hold=%d available=%d adc_fresh=%d error=%s source=%u charge=%u BAT_node_mV=%u battery_terminal_confirmed=%d USB_mV=%u SYS_mV=%u charge_current_valid=%d charge_mA=%u config_charge_limit_mA=%u config_target_mV=%u input_limit_mA=%u fault_history=%02x fault_current=%02x\n",
         control.hold_verified(),status.available,status.adc_valid,control.error(),unsigned(status.source),unsigned(status.charge),status.bat_mv,status.voltage_is_battery,status.usb_mv,status.system_mv,status.charge_current_valid,status.charge_ma,status.charge_limit_ma,status.target_mv,status.input_limit_ma,status.fault_history,status.fault_current);
     Diagnostics.print("POWER_REGS");

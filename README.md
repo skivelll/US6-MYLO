@@ -1,4 +1,4 @@
-# US6:MYLO firmware source 825407e9
+# US6:MYLO firmware source 21ec94bc
 
 Source-only historical release snapshot. Every included project source file is byte-identical to the selected local source manifest. Generated test packages, private test signing-key fixtures, non-source QA screenshots, executable/firmware binaries and local device evidence are deliberately absent. See `.mylo-lineage/BUILD-LINEAGE.json` and `SOURCE-CODE-SHA256SUMS.txt` for exact provenance.
 

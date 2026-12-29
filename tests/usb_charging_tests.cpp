@@ -18,6 +18,12 @@ struct Rig {
     PowerStatus status(){return policy.status(now);}
 };
 int main(){
+    test("USB starts at 3704 mV and reports measured current",[]{
+        Rig r;r.bus.r[0xe]=70;r.bus.r[0x12]=2;r.run(3000);
+        auto s=r.status();CHECK(s.charging_active);CHECK(s.bat_mv==3704);
+        CHECK(s.charge_limit_ma==128);CHECK(s.target_mv==4096);
+        CHECK(s.charge_current_valid);CHECK(s.charge_ma==100);
+    });
     test("diagnostic_completion_does_not_play_charge_sound",[]{
         Rig r;ChargeSound cue;r.run(2000);CHECK(!cue.update(r.status()));
         CHECK(r.policy.pause(r.now));CHECK(r.policy.begin_diagnostic(r.now));

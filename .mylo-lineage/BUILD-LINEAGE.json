@@ -1,12 +1,12 @@
 {
-  "build_id": "825407e9",
+  "build_id": "21ec94bc",
   "kind": "firmware",
-  "artifact_sha256": "9a91ccb33f6eacce5b5a55609c80e8ac2ea72c53c8bc77bb7287e038883dcf04",
-  "elf_sha256": "825407e931ab0d803c3e19a88a6a9d21f792a158809143e055d8c415b940eb50",
+  "artifact_sha256": "1d5244eb6ec0ccc343a0f63d9dffb50b2699cc23b11f5a633647a19461842634",
+  "elf_sha256": "21ec94bcc9d2cbb4bf70dafb4a04066e04c942da54f74041e50396779399d10b",
   "sealed_original_source_count": 395,
-  "original_full_source_manifest_sha256": "d4f881d186747a492f48a791f95d814f7eb086c6467a1cf4fddc10740e0f0c88",
+  "original_full_source_manifest_sha256": "0e2bd649803c404953e806282f51c1cc9e8fd3e94d23e19beabaa9e2cacee944",
   "public_code_members": 338,
-  "public_code_manifest_sha256": "8fa34e2470bd99266ad66c321e33e662eefb4e076eced866bee5941b4240aa15",
+  "public_code_manifest_sha256": "daecba45597e8b04c03378db0cef8c92d3113cdef06cc737335069e9ea6f42b9",
   "omitted_source_members": 57,
   "omitted_categories": [
     "generated build/test vectors",
@@ -33,6 +33,20 @@
     "sdk/retained/libraries/SD/src/sd_diskio.h": "7ce7de1898b150ce273414bc4206f034439cfa437446980c01ec27f3505278a8",
     "sdk/retained/libraries/SD/src/sd_diskio_crc.c": "51feb4bbdb037cb57bda1d4492e9c394bcd41de02513605ca82cf1f140379c48",
     "sdk/retained/libraries/SD/src/sd_ordinary_gate.hpp": "53c4391cb543f4ff618a90afe483c273cee8c93f8c412198bcc68732c7dd2202",
-    "SDK-WEBSERVER-EXACT-BOUND.patch": "32e613bd06455a0824f4c1fc5b549347afedd59100f7294fdf2d2dd51caddc75"
-  }
+    "SDK-WEBSERVER-EXACT-BOUND.patch": "32e613bd06455a0824f4c1fc5b549347afedd59100f7294fdf2d2dd51caddc75",
+    "825407e9-to-21ec94bc.patch": "764a18c7aa99832de0a0c3f86e13754219d16546bb4949f4a62c43bdce2e3e25"
+  },
+  "parent_build": "825407e9",
+  "base_equal_source_files": 388,
+  "changed_source_paths": [
+    "firmware/board_power.cpp",
+    "firmware/pc_session.inc",
+    "src/battery_monitor.cpp",
+    "tests/battery_monitor_tests.cpp",
+    "tests/usb_charging_tests.cpp",
+    "ui/device_ui.cpp",
+    "web/app.js"
+  ],
+  "image_internal_hash_verified": true,
+  "user_selected_software": true
 }

@@ -4,37 +4,23 @@
 namespace mylo {
 namespace {
 std::uint8_t voltage_percentage(std::uint16_t mv) {
-    // Provisional generic Li+ OCV data: Analog Devices AN4189, Table1,
-    // 0..100% in10% steps, rounded to mV. Not characterized for LSA503450;
-    // active-load voltage is not relaxed OCV. These are NOT charger limits.
-    // Source and accuracy limitations: docs/POWER.md.
-    constexpr std::uint16_t curve[]{3306,3687,3741,3775,3793,3821,3884,3945,4008,4086,4177};
-    if(mv<=curve[0]) return 0;
-    for(unsigned i=1;i<11;++i) {
-        if(mv<=curve[i]) {
-            const unsigned scaled=(i-1)*1000+(unsigned(mv)-curve[i-1])*1000/(curve[i]-curve[i-1]);
-            return static_cast<std::uint8_t>(((scaled+250)/500)*5);
-        }
-    }
-    return 100;
-}
-std::uint8_t battery_display_percentage(std::uint8_t percentage) {
-    const unsigned scaled_steps=(unsigned(percentage)*100+212)/425;
-    return static_cast<std::uint8_t>(std::min(100u,scaled_steps*5));
+    // LilyGO Dashcam d2d6d361: 3300..4200 mV, rounded to nearest percent.
+    if(mv<=3300)return 0;
+    if(mv>=4200)return 100;
+    return static_cast<std::uint8_t>((mv-3300+4)/9);
 }
 }
 void BatteryMonitor::update(const PowerStatus& status,std::uint32_t now,std::uint32_t max_gap_ms) {
     const bool source_valid=(status.source==PowerSource::Battery&&status.voltage_is_battery)||
         status.source==PowerSource::Usb;
     const bool valid=status.available && status.adc_valid && !status.control_error && source_valid &&
-        status.battery_voltage_valid && status.charge!=ChargeState::Fault &&
+        status.battery_voltage_valid && status.bat_mv>=2500 && status.charge!=ChargeState::Fault &&
         !(status.faults_valid && status.fault_current);
     if(!valid) {
         warning_=BatteryWarning::Unknown;seen_=pending_=false;
         estimate_valid_=percent_pending_=false;percentage_=candidate_=0;return;
     }
-    auto target=voltage_percentage(status.bat_mv);
-    if(status.source==PowerSource::Battery) target=battery_display_percentage(target);
+    const auto target=voltage_percentage(status.bat_mv);
     if(!seen_ || std::uint32_t(now-last_seen_)>max_gap_ms) {
         warning_=BatteryWarning::None;pending_=false;
         percentage_=target;estimate_valid_=true;percent_pending_=false;

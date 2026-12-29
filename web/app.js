@@ -258,6 +258,7 @@ function init(){
     camera:flag(h.camera),af:flag(h.af),audio:flag(h.audio),touch:flag(h.touch),wifi:flag(h.wifi),
     sd:flag(data.sd),free_bytes:data.sd===false?null:num(data.free,Number.MAX_SAFE_INTEGER),clock:flag(data.clock_valid),
     bat_mv:num(h.bat_mv,6000,1),percent:num(h.percent,100),usb_mv:num(h.usb_mv,30000),
+    bat_node_mv:num(h.bat_node_mv,6000,2500),node_percent:num(h.node_percent,100),
     last_mv:num(h.last_mv,6000,1),last_percent:num(h.last_percent,100),age_s:num(h.age_s,86399),
     charge_ma:num(h.charge_ma,10000),charge:num(h.charge,charges.length-1),reset:num(h.reset,255),
     heap:num(h.heap,4294967295),psram:num(h.psram,4294967295),
@@ -289,9 +290,11 @@ function init(){
      b('АКБ до USB',unit(r.last_mv,'В',1000,2)+(r.last_percent==null?'':' · ≈ '+r.last_percent+'%'));
      b('Давность замера',r.age_s<60?r.age_s+' с':Math.floor(r.age_s/60)+' мин');
     }else{
-     b('Аккумулятор',unit(r.bat_mv,'В',1000,2));b('Оценка заряда',r.percent==null?null:'≈ '+r.percent+'%');
+     const node=r.bat_mv==null&&r.bat_node_mv!=null;
+     const pct=node?r.node_percent:r.percent;
+     b(node?'BAT при USB':'Аккумулятор',unit(node?r.bat_node_mv:r.bat_mv,'В',1000,2));b('Оценка заряда',pct==null?null:'≈ '+pct+'%');
     }
-    b('Питание USB',unit(r.usb_mv,'В',1000,2));b('Зарядка',charges[r.charge],r.charge>=6?'warn':'');
+    b('Питание USB',unit(r.usb_mv,'В',1000,2));b('Зарядка',r.charge===3&&!r.charge_ma?'Ожидание тока':charges[r.charge],r.charge>=6?'warn':'');
     b('Ток заряда',unit(r.charge_ma,'мА'));b('Свободная RAM',unit(r.heap,'КиБ',1024));
     b('Свободная PSRAM',unit(r.psram,'МиБ',1048576,2));b('Чип ESP32',unit(r.chip_c,'°C',1,1));
     b('Последний сброс',r.reset==null?null:reset[r.reset]??'Код '+r.reset);

@@ -715,7 +715,7 @@ void DeviceUi::refresh_power() {
         } else if(low) {
             lv_label_set_text(power_header_,"Низкий заряд");
         }
-        else if(percent) {
+        else if(estimate) {
             std::snprintf(value,sizeof value,"~%u%%",unsigned(power.battery_percent));lv_label_set_text(power_header_,value);
         }
         else lv_label_set_text(power_header_,"--%");
@@ -739,7 +739,7 @@ void DeviceUi::refresh_power() {
         lv_label_set_text(power_note_,"Измерения недоступны."); return;
     }
     lv_label_set_text(power_source_,power_source_text(power.source));
-    if(percent) std::snprintf(value,sizeof value,"АКБ: %u.%02u В  ~%u%%",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10),unsigned(power.battery_percent));
+    if(estimate) std::snprintf(value,sizeof value,"%s: %u.%02u В  ~%u%%",percent?"АКБ":"BAT",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10),unsigned(power.battery_percent));
     else if(power.battery_voltage_valid) std::snprintf(value,sizeof value,"%s: %u.%02u В",power.voltage_is_battery?"АКБ":"Вход BAT",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10));
     else std::snprintf(value,sizeof value,"BAT: нет данных");
     lv_label_set_text(power_bat_,value);
@@ -778,8 +778,11 @@ void DeviceUi::refresh_charge() {
         std::snprintf(value,sizeof value,"От USB: %u.%02u В",unsigned(power.usb_mv/1000),unsigned(power.usb_mv%1000/10));
         lv_label_set_text(charge_source_,value);
     } else lv_label_set_text(charge_source_,power.available?power_source_text(power.source):"Питание: нет данных");
-    if(normal_charge_ui(power)&&power.available&&power.adc_valid&&power.battery_voltage_valid&&power.voltage_is_battery&&power.source==PowerSource::Battery&&power.battery_percent_valid&&power.battery_percent<=100&&!power.control_error&&power.charge!=ChargeState::Fault&&!(power.faults_valid&&power.fault_current))
-        std::snprintf(value,sizeof value,"АКБ: %u.%02u В  ~%u%%",unsigned(power.bat_mv/1000),unsigned(power.bat_mv%1000/10),unsigned(power.battery_percent));
+    const bool usb=power.source==PowerSource::Usb;
+    if(normal_charge_ui(power)&&power.available&&power.adc_valid&&power.battery_voltage_valid&&
+       (usb||(power.voltage_is_battery&&power.source==PowerSource::Battery))&&power.battery_percent_valid&&
+       power.battery_percent<=100&&!power.control_error&&power.charge!=ChargeState::Fault&&!(power.faults_valid&&power.fault_current))
+        std::snprintf(value,sizeof value,"%s: %u.%02u В  ~%u%%",usb?"BAT":"АКБ",unsigned(power.bat_mv/1000),unsigned(power.bat_mv%1000/10),unsigned(power.battery_percent));
     else if(power.available&&power.adc_valid&&power.battery_voltage_valid)
         std::snprintf(value,sizeof value,"%s: %u.%02u В",power.voltage_is_battery?"АКБ":"Вход BAT",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10));
     else std::snprintf(value,sizeof value,"BAT: нет данных");
@@ -806,7 +809,8 @@ void DeviceUi::refresh_charge() {
     }
     lv_label_set_text(charge_title_,normal_charge_ui(power)?"Питание":"Проверка заряда");
     if(normal_charge_ui(power)) {
-        lv_label_set_text(charge_phase_,power.control_error?"Контроль не подтверждён":usb_charge_label(power.usb_charge_state));
+        const bool waiting_current=power.usb_charge_state==UsbChargeState::Charging&&(!measured||!power.charge_ma);
+        lv_label_set_text(charge_phase_,power.control_error?"Контроль не подтверждён":waiting_current?"Ожидание тока":usb_charge_label(power.usb_charge_state));
         std::snprintf(value,sizeof value,"Предел: %u мА / %u.%03u В",unsigned(PowerControl::charge_test_current_ma),unsigned(PowerControl::charge_test_target_mv/1000),unsigned(PowerControl::charge_test_target_mv%1000));
         lv_label_set_text(charge_time_,value);
         if(power.control_error)lv_label_set_text(charge_note_,"Отключите USB.\nОстановка не подтверждена.");

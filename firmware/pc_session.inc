@@ -124,6 +124,9 @@ static void append_health(){
     if(adc&&p.battery_voltage_valid&&p.voltage_is_battery&&p.source==PowerSource::Battery){
         response+=",\"bat_mv\":";response+=String(p.bat_mv);
         if(p.battery_percent_valid){response+=",\"percent\":";response+=String(p.battery_percent);}
+    }else if(adc&&p.source==PowerSource::Usb&&p.battery_voltage_valid&&p.battery_percent_valid){
+        response+=",\"bat_node_mv\":";response+=String(p.bat_mv);
+        response+=",\"node_percent\":";response+=String(p.battery_percent);
     }else if(previous_mv){
         response+=",\"last_mv\":";response+=String(previous_mv);
         response+=",\"age_s\":";response+=String(uint32_t(millis()-battery_at)/1000);

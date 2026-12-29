@@ -1,0 +1,341 @@
+--- a/firmware/board_power.cpp
++++ b/firmware/board_power.cpp
+@@ -35,9 +35,11 @@
+         const bool fixed_trial=(reg==0x04&&value==0x02)||(reg==0x05&&value==0)||
+             (reg==0x06&&(value&0xfc)==0x40)||(reg==0x08&&value==0);
+         if(!control_reg&&!fixed_trial)return false;
+-        // This product candidate is not hardware-qualified. Even an
+-        // accidental charge path cannot emit CHG=1. No POR protection.
++#if MYLO_USB_CHARGE_128
++        if(reg==0x03&&(value&0x10)&&(value&0x60))return false;
++#else
+         if(reg==0x03&&(value&0x10))return false;
++#endif
+         Wire.beginTransmission(SY6970_ADDRESS);Wire.write(reg);Wire.write(value);
+         const bool ok=Wire.endTransmission()==0;
+         Diagnostics.printf("POWER_WRITE reg=%02x value=%02x ack=%d uptime_ms=%lu\n",reg,value,ok,(unsigned long)millis());
+@@ -49,7 +51,12 @@
+ public:
+     void observe_init(powertrace::PassiveRead* observation) {observation_=observation;}
+ } wire_bus;
++#if MYLO_USB_CHARGE_128
++static_assert(PowerControl::charge_test_current_ma==128&&PowerControl::charge_test_target_mv==4096);
++PowerControl control(wire_bus,PowerControl::Mode::Normal);
++#else
+ PowerControl control(wire_bus,PowerControl::Mode::InhibitedDiagnostic);
++#endif
+ std::uint32_t init_start_ms=0,init_end_ms=0;
+ bool init_verified=false;
+ class NvsRechargeStore final:public RechargeStore {
+@@ -81,7 +88,11 @@
+ };
+ const V12RechargeEvidence v12_evidence;
+ RechargeHold recharge_hold(recharge_store); // deliberately uncalibrated
++#if MYLO_USB_CHARGE_128
++UsbCharging usb_charging(control);
++#else
+ UsbCharging usb_charging(control,&recharge_hold,&v12_evidence);
++#endif
+ BatteryMonitor battery_monitor;
+ // Polling the UI must never advance a voltage debounce on cached data.
+ void observe_battery(const PowerStatus& s) {
+@@ -315,7 +326,7 @@
+ PowerStatus power_status() {
+     const auto now=millis();auto status=usb_charging.status(now);
+ #if defined(MYLO_DIAGNOSTICS) && MYLO_DIAGNOSTICS
+-    status.diagnostic_observer=true;
++    status.diagnostic_observer=control.inhibit_only();
+ #endif
+     observe_battery(status);status.battery_warning=battery_monitor.warning();
+     status.battery_percent_valid=battery_monitor.estimate_valid();
+@@ -378,7 +389,7 @@
+     Diagnostics.printf("POWER_START_US app=%u wire=%u checked=%u result=%u released=%u handoff=%u arduino=%u test_start=%u test_end=%u nvs_duration=%u ready=%u setup=%u normal=%u\n",
+         startup.app,startup.wire,startup.verified,startup.result,startup.released,startup.handoff,
+         startup.arduino,startup.test_start,startup.test_end,startup.nvs,startup.ready,startup.setup,startup.normal);
+-    Diagnostics.printf("POWER_INIT mode=inhibit_only begin_ms=%lu end_ms=%lu initial_ok=%d current_ok=%d pre_mcu=unknown\n",
++    Diagnostics.printf("POWER_INIT mode=%s begin_ms=%lu end_ms=%lu initial_ok=%d current_ok=%d pre_mcu=unknown\n",control.inhibit_only()?"inhibit_only":"usb_128",
+         (unsigned long)init_start_ms,(unsigned long)init_end_ms,init_verified,control.hold_verified());
+     Diagnostics.printf("POWER_RUNTIME boot_id=%08lx uptime_ms=%lu reset_reason=%u\n",static_cast<unsigned long>(boot_id),static_cast<unsigned long>(now),unsigned(esp_reset_reason()));
+     Diagnostics.printf("USB_CHARGE state=%u enabled=%d active=%d diagnostic=%d verified=%d software_timeout_only=1\n",unsigned(status.usb_charge_state),status.automatic_charge_enabled,status.charging_active,status.charge_test_active,control.verified_control());
+@@ -386,7 +397,7 @@
+     const char* warning=status.battery_warning==BatteryWarning::Low?"low":
+         status.battery_warning==BatteryWarning::None?"none":"unknown";
+     Diagnostics.printf("POWER_BATTERY_ADVISORY state=%s low_mV=3500 low_delay_ms=10000 recovery_mV=3650 recovery_delay_ms=5000 provisional=1\n",warning);
+-    Diagnostics.printf("POWER_BATTERY_ESTIMATE valid=%d percent=%u method=generic_ocv candidate_delay_ms=10000 provisional=1\n",status.battery_percent_valid,unsigned(status.battery_percent));
++    Diagnostics.printf("POWER_BATTERY_ESTIMATE valid=%d percent=%u method=lilygo_linear candidate_delay_ms=10000 provisional=1\n",status.battery_percent_valid,unsigned(status.battery_percent));
+     Diagnostics.printf("POWER hold=%d available=%d adc_fresh=%d error=%s source=%u charge=%u BAT_node_mV=%u battery_terminal_confirmed=%d USB_mV=%u SYS_mV=%u charge_current_valid=%d charge_mA=%u config_charge_limit_mA=%u config_target_mV=%u input_limit_mA=%u fault_history=%02x fault_current=%02x\n",
+         control.hold_verified(),status.available,status.adc_valid,control.error(),unsigned(status.source),unsigned(status.charge),status.bat_mv,status.voltage_is_battery,status.usb_mv,status.system_mv,status.charge_current_valid,status.charge_ma,status.charge_limit_ma,status.target_mv,status.input_limit_ma,status.fault_history,status.fault_current);
+     Diagnostics.print("POWER_REGS");
+--- a/firmware/pc_session.inc
++++ b/firmware/pc_session.inc
+@@ -124,6 +124,9 @@
+     if(adc&&p.battery_voltage_valid&&p.voltage_is_battery&&p.source==PowerSource::Battery){
+         response+=",\"bat_mv\":";response+=String(p.bat_mv);
+         if(p.battery_percent_valid){response+=",\"percent\":";response+=String(p.battery_percent);}
++    }else if(adc&&p.source==PowerSource::Usb&&p.battery_voltage_valid&&p.battery_percent_valid){
++        response+=",\"bat_node_mv\":";response+=String(p.bat_mv);
++        response+=",\"node_percent\":";response+=String(p.battery_percent);
+     }else if(previous_mv){
+         response+=",\"last_mv\":";response+=String(previous_mv);
+         response+=",\"age_s\":";response+=String(uint32_t(millis()-battery_at)/1000);
+--- a/src/battery_monitor.cpp
++++ b/src/battery_monitor.cpp
+@@ -4,37 +4,23 @@
+ namespace mylo {
+ namespace {
+ std::uint8_t voltage_percentage(std::uint16_t mv) {
+-    // Provisional generic Li+ OCV data: Analog Devices AN4189, Table1,
+-    // 0..100% in10% steps, rounded to mV. Not characterized for LSA503450;
+-    // active-load voltage is not relaxed OCV. These are NOT charger limits.
+-    // Source and accuracy limitations: docs/POWER.md.
+-    constexpr std::uint16_t curve[]{3306,3687,3741,3775,3793,3821,3884,3945,4008,4086,4177};
+-    if(mv<=curve[0]) return 0;
+-    for(unsigned i=1;i<11;++i) {
+-        if(mv<=curve[i]) {
+-            const unsigned scaled=(i-1)*1000+(unsigned(mv)-curve[i-1])*1000/(curve[i]-curve[i-1]);
+-            return static_cast<std::uint8_t>(((scaled+250)/500)*5);
+-        }
+-    }
+-    return 100;
+-}
+-std::uint8_t battery_display_percentage(std::uint8_t percentage) {
+-    const unsigned scaled_steps=(unsigned(percentage)*100+212)/425;
+-    return static_cast<std::uint8_t>(std::min(100u,scaled_steps*5));
++    // LilyGO Dashcam d2d6d361: 3300..4200 mV, rounded to nearest percent.
++    if(mv<=3300)return 0;
++    if(mv>=4200)return 100;
++    return static_cast<std::uint8_t>((mv-3300+4)/9);
+ }
+ }
+ void BatteryMonitor::update(const PowerStatus& status,std::uint32_t now,std::uint32_t max_gap_ms) {
+     const bool source_valid=(status.source==PowerSource::Battery&&status.voltage_is_battery)||
+         status.source==PowerSource::Usb;
+     const bool valid=status.available && status.adc_valid && !status.control_error && source_valid &&
+-        status.battery_voltage_valid && status.charge!=ChargeState::Fault &&
++        status.battery_voltage_valid && status.bat_mv>=2500 && status.charge!=ChargeState::Fault &&
+         !(status.faults_valid && status.fault_current);
+     if(!valid) {
+         warning_=BatteryWarning::Unknown;seen_=pending_=false;
+         estimate_valid_=percent_pending_=false;percentage_=candidate_=0;return;
+     }
+-    auto target=voltage_percentage(status.bat_mv);
+-    if(status.source==PowerSource::Battery) target=battery_display_percentage(target);
++    const auto target=voltage_percentage(status.bat_mv);
+     if(!seen_ || std::uint32_t(now-last_seen_)>max_gap_ms) {
+         warning_=BatteryWarning::None;pending_=false;
+         percentage_=target;estimate_valid_=true;percent_pending_=false;
+--- a/tests/battery_monitor_tests.cpp
++++ b/tests/battery_monitor_tests.cpp
+@@ -15,84 +15,78 @@
+ }
+ }
+ int main() {
+-    test("battery_percentage_uses_provisional_curve_and_five_percent_steps",[]{
++    test("battery_percentage_uses_lilygo_scale",[]{
+         BatteryMonitor monitor;CHECK(!monitor.estimate_valid());
+         monitor.update(battery(3840),0);
+-        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==65);
++        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==60);
+     });
+     test("battery_percentage_uses_fresh_usb_bat_node_samples",[]{
+         BatteryMonitor monitor;monitor.update(usb_bat(3840),0);
+-        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==55);
++        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==60);
+         feed(monitor,usb_bat(3884),1000,9000);
+-        CHECK(monitor.estimated_percent()==55);
++        CHECK(monitor.estimated_percent()==60);
+         monitor.update(usb_bat(3884),11000);
+-        CHECK(monitor.estimated_percent()==60);
++        CHECK(monitor.estimated_percent()==65);
+         CHECK(monitor.warning()==BatteryWarning::Unknown);
+     });
+-    test("battery_percentage_rescales_battery_only_against_eighty_five_percent",[]{
+-        BatteryMonitor battery_monitor;BatteryMonitor usb_monitor;
+-        battery_monitor.update(battery(4008),0);usb_monitor.update(usb_bat(4008),0);
+-        CHECK(battery_monitor.estimated_percent()==95);
+-        CHECK(usb_monitor.estimated_percent()==80);
+-        BatteryMonitor anchor_monitor;anchor_monitor.update(battery(4047),0);
+-        CHECK(anchor_monitor.estimated_percent()==100);
+-        BatteryMonitor full_scale_monitor;full_scale_monitor.update(battery(4177),0);
+-        CHECK(full_scale_monitor.estimated_percent()==100);
++    test("battery_percentage_rejects_missing_cell",[]{
++        BatteryMonitor monitor;monitor.update(usb_bat(2499),0);
++        CHECK(!monitor.estimate_valid());
+     });
+     test("battery_percentage_curve_is_bounded_monotonic_and_rounded",[]{
+         unsigned prior=0;
+         for(unsigned mv=2500;mv<=4608;++mv) {
+             BatteryMonitor monitor;monitor.update(battery(mv),0);
+             CHECK(monitor.estimate_valid());const auto value=monitor.estimated_percent();
+-            CHECK(value>=prior);CHECK(value<=100);CHECK(value%5==0);prior=value;
+-            if(mv<=3306) CHECK(value==0);
+-            if(mv>=4086) CHECK(value==100);
++            CHECK(value>=prior);CHECK(value<=100);prior=value;
++            if(mv<=3300) CHECK(value==0);
++            if(mv>=4200) CHECK(value==100);
+         }
+-        const unsigned millivolts[]{3306,3687,3741,3775,3793,3821,3884,3945,4008,4086,4177};
+-        const unsigned battery_percent[]{0,10,25,35,45,60,70,80,95,100,100};
++        const unsigned millivolts[]{3300,3304,3305,3700,3704,3750,3840,4096,4195,4196,4200};
++        const unsigned battery_percent[]{0,0,1,44,45,50,60,88,99,100,100};
+         for(unsigned i=0;i<11;++i) {
+             BatteryMonitor monitor;monitor.update(battery(millivolts[i]),0);
+             CHECK(monitor.estimated_percent()==battery_percent[i]);
+             BatteryMonitor usb_monitor;usb_monitor.update(usb_bat(millivolts[i]),0);
+-            CHECK(usb_monitor.estimated_percent()==i*10);
++            CHECK(usb_monitor.estimated_percent()==battery_percent[i]);
+         }
+     });
+     test("battery_percentage_requires_stable_candidate_and_cancels_rebound",[]{
+         BatteryMonitor monitor;monitor.update(battery(3840),0);
+-        feed(monitor,battery(3884),1000,9000);CHECK(monitor.estimated_percent()==65);
++        feed(monitor,battery(3884),1000,9000);CHECK(monitor.estimated_percent()==60);
+         monitor.update(battery(3840),11000);feed(monitor,battery(3884),12000,9000);
+-        CHECK(monitor.estimated_percent()==65);
+-        monitor.update(battery(3884),22000);CHECK(monitor.estimated_percent()==70);
+-        feed(monitor,battery(3821),23000,10000);CHECK(monitor.estimated_percent()==60);
++        CHECK(monitor.estimated_percent()==60);
++        monitor.update(battery(3884),22000);CHECK(monitor.estimated_percent()==65);
++        feed(monitor,battery(3821),23000,10000);CHECK(monitor.estimated_percent()==58);
+     });
+     test("battery_percentage_direction_window_ignores_refresh_count",[]{
+         BatteryMonitor monitor;monitor.update(battery(3840),0);
+         for(unsigned i=0;i<1000;++i) monitor.update(battery(3884),1000);
+-        CHECK(monitor.estimated_percent()==65);
+-        feed(monitor,battery(3884),2000,8000);CHECK(monitor.estimated_percent()==65);
+-        monitor.update(battery(3945),11000);CHECK(monitor.estimated_percent()==70);
+-        feed(monitor,battery(3945),12000,9000);CHECK(monitor.estimated_percent()==70);
+-        monitor.update(battery(3945),22000);CHECK(monitor.estimated_percent()==80);
++        CHECK(monitor.estimated_percent()==60);
++        feed(monitor,battery(3884),2000,8000);CHECK(monitor.estimated_percent()==60);
++        monitor.update(battery(3945),11000);CHECK(monitor.estimated_percent()==65);
++        feed(monitor,battery(3945),12000,9000);CHECK(monitor.estimated_percent()==65);
++        monitor.update(battery(3945),22000);CHECK(monitor.estimated_percent()==72);
+         feed(monitor,battery(4008),23000,9000);
+         // Crossing to the opposite side starts a new window.
+-        feed(monitor,battery(3884),33000,9000);CHECK(monitor.estimated_percent()==80);
+-        monitor.update(battery(3884),43000);CHECK(monitor.estimated_percent()==70);
++        feed(monitor,battery(3884),33000,9000);CHECK(monitor.estimated_percent()==72);
++        monitor.update(battery(3884),43000);CHECK(monitor.estimated_percent()==65);
+     });
+     test("battery_percentage_handles_wrap_and_gap_reinitialization",[]{
+         BatteryMonitor monitor;const std::uint32_t start=0xfffff000u;
+         monitor.update(battery(3840),start);
+-        feed(monitor,battery(3884),start+1000,10000);CHECK(monitor.estimated_percent()==70);
+-        monitor.update(battery(4177),start+14001);CHECK(monitor.estimated_percent()==100);
++        feed(monitor,battery(3884),start+1000,10000);CHECK(monitor.estimated_percent()==65);
++        monitor.update(battery(4177),start+14001);CHECK(monitor.estimated_percent()==97);
+         monitor.update(PowerStatus{},start+15000);CHECK(!monitor.estimate_valid());
+         CHECK(monitor.estimated_percent()==0);
+-        monitor.update(battery(3840),start+16000);CHECK(monitor.estimated_percent()==65);
++        monitor.update(battery(3840),start+16000);CHECK(monitor.estimated_percent()==60);
+     });
+     test("battery_percentage_adjacent_bin_jitter_cannot_freeze_high_estimate",[]{
+         BatteryMonitor monitor;monitor.update(battery(3844),0);
+         for(unsigned time=3000;time<=18000;time+=3000)
+             monitor.update(battery((time/3000)%2?3384:3424),time);
+         CHECK(monitor.warning()==BatteryWarning::Low);
+-        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()<=5);
++        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==14);
+     });
+     test("battery_warning_waits_for_sustained_low_voltage",[]{
+         BatteryMonitor monitor;CHECK(monitor.warning()==BatteryWarning::Unknown);
+@@ -101,11 +95,10 @@
+     });
+     test("owner observation voltage percent does not bypass low warning debounce",[]{
+         BatteryMonitor monitor;
+-        // The generic voltage curve rounds this voltage to the 5% display step.
+         monitor.update(battery(3504),0);
+-        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==5);
++        CHECK(monitor.estimate_valid());CHECK(monitor.estimated_percent()==23);
+         CHECK(monitor.warning()==BatteryWarning::None);
+-        // 3504 mV is above the warning threshold even though it rounds to 5%.
++        // 3504 mV is above the warning threshold.
+         feed(monitor,battery(3504),1000,12000);
+         CHECK(monitor.warning()==BatteryWarning::None);
+         // At/below the actual threshold, the warning is asserted after 10 s.
+--- a/tests/usb_charging_tests.cpp
++++ b/tests/usb_charging_tests.cpp
+@@ -18,6 +18,12 @@
+     PowerStatus status(){return policy.status(now);}
+ };
+ int main(){
++    test("USB starts at 3704 mV and reports measured current",[]{
++        Rig r;r.bus.r[0xe]=70;r.bus.r[0x12]=2;r.run(3000);
++        auto s=r.status();CHECK(s.charging_active);CHECK(s.bat_mv==3704);
++        CHECK(s.charge_limit_ma==128);CHECK(s.target_mv==4096);
++        CHECK(s.charge_current_valid);CHECK(s.charge_ma==100);
++    });
+     test("diagnostic_completion_does_not_play_charge_sound",[]{
+         Rig r;ChargeSound cue;r.run(2000);CHECK(!cue.update(r.status()));
+         CHECK(r.policy.pause(r.now));CHECK(r.policy.begin_diagnostic(r.now));
+--- a/ui/device_ui.cpp
++++ b/ui/device_ui.cpp
+@@ -715,7 +715,7 @@
+         } else if(low) {
+             lv_label_set_text(power_header_,"Низкий заряд");
+         }
+-        else if(percent) {
++        else if(estimate) {
+             std::snprintf(value,sizeof value,"~%u%%",unsigned(power.battery_percent));lv_label_set_text(power_header_,value);
+         }
+         else lv_label_set_text(power_header_,"--%");
+@@ -739,7 +739,7 @@
+         lv_label_set_text(power_note_,"Измерения недоступны."); return;
+     }
+     lv_label_set_text(power_source_,power_source_text(power.source));
+-    if(percent) std::snprintf(value,sizeof value,"АКБ: %u.%02u В  ~%u%%",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10),unsigned(power.battery_percent));
++    if(estimate) std::snprintf(value,sizeof value,"%s: %u.%02u В  ~%u%%",percent?"АКБ":"BAT",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10),unsigned(power.battery_percent));
+     else if(power.battery_voltage_valid) std::snprintf(value,sizeof value,"%s: %u.%02u В",power.voltage_is_battery?"АКБ":"Вход BAT",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10));
+     else std::snprintf(value,sizeof value,"BAT: нет данных");
+     lv_label_set_text(power_bat_,value);
+@@ -778,8 +778,11 @@
+         std::snprintf(value,sizeof value,"От USB: %u.%02u В",unsigned(power.usb_mv/1000),unsigned(power.usb_mv%1000/10));
+         lv_label_set_text(charge_source_,value);
+     } else lv_label_set_text(charge_source_,power.available?power_source_text(power.source):"Питание: нет данных");
+-    if(normal_charge_ui(power)&&power.available&&power.adc_valid&&power.battery_voltage_valid&&power.voltage_is_battery&&power.source==PowerSource::Battery&&power.battery_percent_valid&&power.battery_percent<=100&&!power.control_error&&power.charge!=ChargeState::Fault&&!(power.faults_valid&&power.fault_current))
+-        std::snprintf(value,sizeof value,"АКБ: %u.%02u В  ~%u%%",unsigned(power.bat_mv/1000),unsigned(power.bat_mv%1000/10),unsigned(power.battery_percent));
++    const bool usb=power.source==PowerSource::Usb;
++    if(normal_charge_ui(power)&&power.available&&power.adc_valid&&power.battery_voltage_valid&&
++       (usb||(power.voltage_is_battery&&power.source==PowerSource::Battery))&&power.battery_percent_valid&&
++       power.battery_percent<=100&&!power.control_error&&power.charge!=ChargeState::Fault&&!(power.faults_valid&&power.fault_current))
++        std::snprintf(value,sizeof value,"%s: %u.%02u В  ~%u%%",usb?"BAT":"АКБ",unsigned(power.bat_mv/1000),unsigned(power.bat_mv%1000/10),unsigned(power.battery_percent));
+     else if(power.available&&power.adc_valid&&power.battery_voltage_valid)
+         std::snprintf(value,sizeof value,"%s: %u.%02u В",power.voltage_is_battery?"АКБ":"Вход BAT",unsigned(power.bat_mv/1000),unsigned((power.bat_mv%1000)/10));
+     else std::snprintf(value,sizeof value,"BAT: нет данных");
+@@ -806,7 +809,8 @@
+     }
+     lv_label_set_text(charge_title_,normal_charge_ui(power)?"Питание":"Проверка заряда");
+     if(normal_charge_ui(power)) {
+-        lv_label_set_text(charge_phase_,power.control_error?"Контроль не подтверждён":usb_charge_label(power.usb_charge_state));
++        const bool waiting_current=power.usb_charge_state==UsbChargeState::Charging&&(!measured||!power.charge_ma);
++        lv_label_set_text(charge_phase_,power.control_error?"Контроль не подтверждён":waiting_current?"Ожидание тока":usb_charge_label(power.usb_charge_state));
+         std::snprintf(value,sizeof value,"Предел: %u мА / %u.%03u В",unsigned(PowerControl::charge_test_current_ma),unsigned(PowerControl::charge_test_target_mv/1000),unsigned(PowerControl::charge_test_target_mv%1000));
+         lv_label_set_text(charge_time_,value);
+         if(power.control_error)lv_label_set_text(charge_note_,"Отключите USB.\nОстановка не подтверждена.");
+--- a/web/app.js
++++ b/web/app.js
+@@ -257,7 +257,8 @@
+    const r=report={schema:1,received:sampledAt,source:usb?'usb':simulated?'demo':online?'local':'offline',
+     camera:flag(h.camera),af:flag(h.af),audio:flag(h.audio),touch:flag(h.touch),wifi:flag(h.wifi),
+     sd:flag(data.sd),free_bytes:data.sd===false?null:num(data.free,Number.MAX_SAFE_INTEGER),clock:flag(data.clock_valid),
+-    bat_mv:num(h.bat_mv,6000,1),percent:num(h.percent,100),usb_mv:num(h.usb_mv,30000),
++    bat_mv:num(h.bat_mv,6000,1),percent:num(h.percent,100),usb_mv:num(h.usb_mv,30000),
++    bat_node_mv:num(h.bat_node_mv,6000,2500),node_percent:num(h.node_percent,100),
+     last_mv:num(h.last_mv,6000,1),last_percent:num(h.last_percent,100),age_s:num(h.age_s,86399),
+     charge_ma:num(h.charge_ma,10000),charge:num(h.charge,charges.length-1),reset:num(h.reset,255),
+     heap:num(h.heap,4294967295),psram:num(h.psram,4294967295),
+@@ -289,9 +290,11 @@
+      b('АКБ до USB',unit(r.last_mv,'В',1000,2)+(r.last_percent==null?'':' · ≈ '+r.last_percent+'%'));
+      b('Давность замера',r.age_s<60?r.age_s+' с':Math.floor(r.age_s/60)+' мин');
+     }else{
+-     b('Аккумулятор',unit(r.bat_mv,'В',1000,2));b('Оценка заряда',r.percent==null?null:'≈ '+r.percent+'%');
++     const node=r.bat_mv==null&&r.bat_node_mv!=null;
++     const pct=node?r.node_percent:r.percent;
++     b(node?'BAT при USB':'Аккумулятор',unit(node?r.bat_node_mv:r.bat_mv,'В',1000,2));b('Оценка заряда',pct==null?null:'≈ '+pct+'%');
+     }
+-    b('Питание USB',unit(r.usb_mv,'В',1000,2));b('Зарядка',charges[r.charge],r.charge>=6?'warn':'');
++    b('Питание USB',unit(r.usb_mv,'В',1000,2));b('Зарядка',r.charge===3&&!r.charge_ma?'Ожидание тока':charges[r.charge],r.charge>=6?'warn':'');
+     b('Ток заряда',unit(r.charge_ma,'мА'));b('Свободная RAM',unit(r.heap,'КиБ',1024));
+     b('Свободная PSRAM',unit(r.psram,'МиБ',1048576,2));b('Чип ESP32',unit(r.chip_c,'°C',1,1));
+     b('Последний сброс',r.reset==null?null:reset[r.reset]??'Код '+r.reset);
